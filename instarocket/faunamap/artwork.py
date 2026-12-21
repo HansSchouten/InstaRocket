@@ -8,12 +8,12 @@ from pathlib import Path
 import numpy as np
 from PIL import Image, ImageDraw, ImageFilter, ImageFont, ImageOps
 
-from .log import load
-from .sound import RATE
+from instarocket.rendering.sound import RATE
+from instarocket.storage import load
+
+from .formats import COUNTRY, LENGTHS, PHOTO, QUIZ
 
 BRAND = Path(__file__).with_name("branding")
-COUNTRY, QUIZ, PHOTO = "country-spotlight", "guess-bird-reel", "photo-of-the-week"
-LENGTHS = {COUNTRY: 5, QUIZ: 4, PHOTO: 3}
 INK, PAPER, IVORY = "#0e302d", "#f7f3e8", "#fffdf2"
 GOLD, LIME, MINT = "#ffd181", "#dcff88", "#bcf1d8"
 RESAMPLE = Image.Resampling.LANCZOS
@@ -29,7 +29,7 @@ def silence(path, duration):
 
 def bird_mix(source, music, work, duration, start, end):
     """Play a natural-speed call between voice slots and duck the music underneath."""
-    from .render import run
+    from instarocket.rendering.video import run
 
     def decode(path, seconds, channels, *, repeat=False):
         opts = ["-stream_loop", "-1"] if repeat else []

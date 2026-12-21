@@ -9,16 +9,10 @@ from unittest.mock import patch
 
 from PIL import Image, ImageDraw
 
-from instarocket.log import Journal, load
-from instarocket.render import (
-    FPS,
-    camera,
-    render,
-    run,
-    titles,
-    validate_dimensions,
-    verify,
-)
+from instarocket.diagnostics.log import Journal
+from instarocket.rendering.render import camera, render, titles, verify
+from instarocket.rendering.video import FPS, run, validate_dimensions
+from instarocket.storage import load
 
 
 def shot(index):
@@ -101,7 +95,10 @@ class FormatTests(unittest.TestCase):
         }
         audio = {"codec_name": "aac", "duration": "30"}
         with (
-            patch("instarocket.render.run", return_value=json.dumps({"streams": [video, audio]})),
+            patch(
+                "instarocket.rendering.render.run",
+                return_value=json.dumps({"streams": [video, audio]}),
+            ),
             self.assertRaises(RuntimeError),
         ):
             verify(Path("sample.mp4"), 30, 1920, 1080)

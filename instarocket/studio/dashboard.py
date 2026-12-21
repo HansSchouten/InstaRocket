@@ -6,18 +6,18 @@ import re
 import subprocess
 import sys
 
-from .fauna import install_series
-from .log import Journal, load, save
-from .queueing import Jobs as SerialJobs
-from .studio import (
-    OUTPUT,
+from instarocket.diagnostics.log import Journal
+from instarocket.faunamap.series import install_series
+from instarocket.storage import OUTPUT, ROOT, digest, load, save
+from instarocket.voice.synthesis import script, speak
+
+from .editor import (
     Studio,
     contact_image,
-    digest,
     production_names,
     soundtrack,
 )
-from .voice import script, speak
+from .queueing import Jobs as SerialJobs
 from .workspace import Workspace, draft_info
 
 
@@ -47,7 +47,7 @@ def plans():
 
 
 def plan_task(key, project, progress):
-    from .plan import storyboard
+    from instarocket.generation.plan import storyboard
 
     root = OUTPUT / key
     if (
@@ -128,7 +128,7 @@ def build_task(cmd, progress):
         [
             sys.executable,
             "-u",
-            str(OUTPUT.parent / "main.py"),
+            str(ROOT / "main.py"),
             "--resume",
             str(root),
             "--max-extra-ai",
@@ -222,7 +222,7 @@ def command(cmd, jobs):
             folder = space.folder(cmd["folder"], pid)
             if any(p["folder"] == folder and jobs.busy(post=k) for k, p in space.posts.items()):
                 raise ValueError("Verplaats dit posttype zodra de bijbehorende taken klaar zijn.")
-        if action in ("group_name", "weekday", "project_name"):
+        if action in ("group_name", "weekday", "project_name", "calendar_exception"):
             return getattr(space, action)(cmd)
         if action in (
             "plan",

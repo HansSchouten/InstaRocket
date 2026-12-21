@@ -12,25 +12,21 @@ import json
 import shutil
 import subprocess
 import zipfile
-from datetime import datetime
 from functools import lru_cache
 from io import BytesIO
 from pathlib import Path
 
 from PIL import Image, ImageOps
 
-from .log import Journal, load, save
-from .media import export
-from .render import FPS, render
+from instarocket.diagnostics.log import Journal
+from instarocket.faunamap.formats import TEXT_POSITIONS
+from instarocket.generation.media import export
+from instarocket.rendering.render import render
+from instarocket.rendering.video import FPS
+from instarocket.storage import OUTPUT, digest, load, save, stamp
 
-OUTPUT = Path(__file__).resolve().parents[1] / "output"
 STUDIO = "studio"
 MAX_PROMPT = 32_000
-TEXT_POSITIONS = {
-    "country-spotlight": (1, 2, 3, 4),
-    "guess-bird-reel": (3,),
-    "photo-of-the-week": (1, 2),
-}
 BASE_FILES = (
     "project.json",
     "storyboard.json",
@@ -76,16 +72,6 @@ def asset(folder, name):
     }:
         raise ValueError("Ongeldige bestandsnaam voor een afbeelding")
     return inside(folder / name, folder)
-
-
-def stamp():
-    return datetime.now().strftime("%Y%m%d-%H%M%S-%f")
-
-
-def digest(value):
-    return hashlib.sha256(
-        json.dumps(value, sort_keys=True, ensure_ascii=False).encode()
-    ).hexdigest()
 
 
 def contact_image(path, *, small=False):
@@ -135,7 +121,7 @@ def soundtrack(filename, mtime):
 
 
 def validate(draft, library, count, duration):
-    from .voice import check_voice
+    from instarocket.voice.synthesis import check_voice
 
     check_voice(draft.get("voice", ""))
     rows = draft["scenes"]
@@ -416,8 +402,8 @@ class Studio:
 
     def material(self, action, uid, prompt, progress, *, again=False):
         """One explicit task. Search and upload never enter the Codex branch."""
-        from . import codex
-        from .media import find
+        from instarocket.generation import codex
+        from instarocket.generation.media import find
 
         prompt = prompt.strip()
         if not 1 <= uid <= len(self.board["scenes"]) or not prompt or len(prompt) > MAX_PROMPT:

@@ -3,7 +3,7 @@
 import json
 from html import escape
 
-from .log import load
+from instarocket.storage import load
 
 
 def report(root):

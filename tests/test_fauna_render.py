@@ -10,10 +10,13 @@ from unittest.mock import patch
 import numpy as np
 from PIL import Image, ImageChops
 
-from instarocket.fauna_render import COUNTRY, PHOTO, QUIZ, Artwork, preview, silence
-from instarocket.log import Journal, load, save
-from instarocket.render import FPS, render, run
-from instarocket.sound import RATE
+from instarocket.diagnostics.log import Journal
+from instarocket.faunamap.artwork import Artwork, preview, silence
+from instarocket.faunamap.formats import COUNTRY, PHOTO, QUIZ
+from instarocket.rendering.render import render
+from instarocket.rendering.sound import RATE
+from instarocket.rendering.video import FPS, run
+from instarocket.storage import load, save
 
 FFMPEG = bool(shutil.which("ffmpeg") and shutil.which("ffprobe"))
 
@@ -24,7 +27,7 @@ class FaunaRenderTests(unittest.TestCase):
         self.assets = self.root / "assets"
         self.assets.mkdir()
         self.log = Journal(self.root, "gpt-6.3-astra")
-        self.enterContext(patch("instarocket.voice.speak", side_effect=AssertionError))
+        self.enterContext(patch("instarocket.voice.synthesis.speak", side_effect=AssertionError))
 
     def fixture(self, kind, count):
         project = {
@@ -113,7 +116,7 @@ class FaunaRenderTests(unittest.TestCase):
     @unittest.skipUnless(FFMPEG, "FFmpeg en FFprobe vereist")
     def test_photo_of_the_week_has_a_silent_aac_track_without_music_or_voice(self):
         opts, board, scenes = self.fixture(PHOTO, 3)
-        with patch("instarocket.render.score", side_effect=AssertionError):
+        with patch("instarocket.rendering.render.score", side_effect=AssertionError):
             render(self.log, opts, board, scenes)
         self.assertEqual(float(np.abs(self.audio()).max()), 0)
         self.assertEqual(preview(self.root, index=1).size, (540, 960))
@@ -132,7 +135,7 @@ class FaunaRenderTests(unittest.TestCase):
             call.writeframes(
                 (4500 * np.sin(np.arange(rate) * 2 * np.pi * 880 / rate)).astype("<i2").tobytes()
             )
-        with patch("instarocket.voice.mix_voiceover", side_effect=AssertionError):
+        with patch("instarocket.voice.synthesis.mix_voiceover", side_effect=AssertionError):
             render(self.log, opts, board, scenes)
         # The only red pixels in this part of the frame come from the source image.
         # Check *every* decoded frame through both crossfades.

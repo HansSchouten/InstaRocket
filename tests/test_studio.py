@@ -12,9 +12,10 @@ from unittest.mock import patch
 
 from PIL import Image
 
-from instarocket.dashboard import Jobs, build_task, payload, usage
-from instarocket.log import load, save
-from instarocket.studio import Studio, asset, digest, production_names
+from instarocket.storage import digest, load, save
+from instarocket.studio import dashboard, editor
+from instarocket.studio.dashboard import Jobs, build_task, payload, usage
+from instarocket.studio.editor import Studio, asset, production_names
 
 
 def picture(colour):
@@ -32,8 +33,8 @@ class StudioTest(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         root = Path(tmp.name)
-        for module in ("studio", "dashboard"):
-            self.enterContext(patch(f"instarocket.{module}.OUTPUT", root))
+        for module in (editor, dashboard):
+            self.enterContext(patch.object(module, "OUTPUT", root))
         self.base = root / "japan"
         assets = self.base / "assets"
         assets.mkdir(parents=True)
@@ -121,10 +122,10 @@ class StudioTest(unittest.TestCase):
             (log.root / "cover.jpg").write_bytes(b"cover")
 
         with (
-            patch("instarocket.codex.ask", side_effect=AssertionError),
-            patch("instarocket.codex.image", side_effect=AssertionError),
-            patch("instarocket.media.find", side_effect=AssertionError),
-            patch("instarocket.studio.render", side_effect=render) as renderer,
+            patch("instarocket.generation.codex.ask", side_effect=AssertionError),
+            patch("instarocket.generation.codex.image", side_effect=AssertionError),
+            patch("instarocket.generation.media.find", side_effect=AssertionError),
+            patch("instarocket.studio.editor.render", side_effect=render) as renderer,
         ):
             filename = self.studio.upload(1, raw)
             self.assertEqual(filename, self.studio.upload(1, raw))
@@ -146,8 +147,8 @@ class StudioTest(unittest.TestCase):
     def test_missing_image_cannot_trigger_automatic_generation(self):
         (self.base / "assets" / "b.png").unlink()
         with (
-            patch("instarocket.codex.image", side_effect=AssertionError),
-            patch("instarocket.media.find", side_effect=AssertionError),
+            patch("instarocket.generation.codex.image", side_effect=AssertionError),
+            patch("instarocket.generation.media.find", side_effect=AssertionError),
             self.assertRaisesRegex(ValueError, "ontbreekt"),
         ):
             self.studio.render_copy(self.studio.draft(), silent)
@@ -160,7 +161,7 @@ class StudioTest(unittest.TestCase):
             path.write_bytes(picture("yellow"))
             log.event("response", text="Klaar")
 
-        with patch("instarocket.codex.image", side_effect=generate) as image:
+        with patch("instarocket.generation.codex.image", side_effect=generate) as image:
             result = self.studio.material("image", 2, " Pagode ", silent)
             again = Studio("japan").material("image", 2, "Pagode", silent)
             image.assert_called_once()
@@ -179,9 +180,9 @@ class StudioTest(unittest.TestCase):
             return [load(self.base / "sources.json")[1] | {"file": "result.jpg"}]
 
         with (
-            patch("instarocket.codex.ask", side_effect=AssertionError),
-            patch("instarocket.codex.image", side_effect=AssertionError),
-            patch("instarocket.media.find", side_effect=search) as find,
+            patch("instarocket.generation.codex.ask", side_effect=AssertionError),
+            patch("instarocket.generation.codex.image", side_effect=AssertionError),
+            patch("instarocket.generation.media.find", side_effect=search) as find,
         ):
             result = self.studio.material("search", 2, "Ninenzaka Kyoto", silent)
             self.studio.material("search", 2, "Ninenzaka Kyoto", silent)
@@ -204,12 +205,12 @@ class StudioTest(unittest.TestCase):
         (assets / "02.png").write_bytes(picture("grey"))
         save(assets / "02-choices.json", [{"file": "02.png"}])
         save(assets / "03-choices.json", [{"file": "missing.png"}])
-        with patch("instarocket.dashboard.soundtrack", return_value=""):
+        with patch("instarocket.studio.dashboard.soundtrack", return_value=""):
             plan = payload("japan", Jobs())["plans"][0]
         self.assertEqual(plan["extra"], 0)
         self.assertEqual([bool(s["existing"]) for s in plan["scenes"]], [True, True, False])
         cmd = {"plan": project.name, "descriptions": ["ignored", "ignored", "Umeda"], "extra": 0}
-        with patch("instarocket.dashboard.subprocess.Popen") as popen:
+        with patch("instarocket.studio.dashboard.subprocess.Popen") as popen:
             process = popen.return_value.__enter__.return_value
             process.stdout = iter([])
             process.wait.return_value = 0

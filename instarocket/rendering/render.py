@@ -1,42 +1,17 @@
 """Frame-accurate editing, high-resolution camera moves and responsive typography."""
 
 import json
-import subprocess
 import tempfile
 from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFont
 
-from .log import save
+from instarocket.storage import save
+
 from .sound import score
+from .video import FPS, H, W, frame_cuts, run, validate_dimensions
 
-FPS = 30
-W, H = 1080, 1920
 CREAM = "#fff8e9"
-
-
-def validate_dimensions(width, height):
-    """Validate a square-pixel canvas suitable for H.264 with 4:2:0 chroma."""
-    if not all(type(v) is int and 360 <= v <= 2160 and v % 2 == 0 for v in (width, height)):
-        raise ValueError("Kies voor breedte en hoogte even aantallen pixels van 360 t/m 2160.")
-    if width > 2 * height or height > 2 * width:
-        raise ValueError("De beeldverhouding moet tussen 1:2 en 2:1 liggen.")
-    if width * height > 4_200_000:
-        raise ValueError("Kies een resolutie van maximaal 4,2 megapixels.")
-    return width, height
-
-
-def run(*args, timeout=600):
-    result = subprocess.run(
-        [str(x) for x in args],
-        stdin=subprocess.DEVNULL,
-        capture_output=True,
-        timeout=timeout,
-        check=False,
-    )
-    if result.returncode:
-        raise RuntimeError(f"{args[0]}: " + result.stderr.decode("utf-8", "replace")[-2000:])
-    return result.stdout
 
 
 def font(size, serif=False):
@@ -139,21 +114,6 @@ def camera(scene, frames, width=W, height=H):
         f"zoompan=z='{z}':x='(iw-iw/zoom)*({fx})':y='(ih-ih/zoom)*({fy})':"
         f"d={frames}:s={width}x{height}:fps={FPS},setsar=1,eq=saturation=1.07:contrast=1.028"
     )
-
-
-def frame_cuts(scenes, duration):
-    """Return shared video and narration boundaries in output frames."""
-    count = len(scenes)
-    if not count:
-        raise ValueError("Er ontbreken scènes op de tijdlijn.")
-    if all("frames" in scene for scene in scenes):
-        cuts = [0]
-        for scene in scenes:
-            cuts.append(cuts[-1] + scene["frames"])
-        if cuts[-1] != duration * FPS or any(scene["frames"] < 2 * FPS for scene in scenes):
-            raise ValueError("Ongeldige tijdlijn. Elke scène moet minstens twee seconden duren.")
-        return cuts
-    return [round(i * duration * FPS / count) for i in range(count + 1)]
 
 
 def composition(root, work, scenes, duration, music, width=W, height=H, *, artwork=None):
@@ -327,7 +287,8 @@ def verify(video, duration, width=W, height=H):
 
 
 def render(log, project, board, scenes):
-    from .fauna_render import LENGTHS, PHOTO, Artwork, bird_mix, silence
+    from instarocket.faunamap.artwork import Artwork, bird_mix, silence
+    from instarocket.faunamap.formats import LENGTHS, PHOTO
 
     root, duration = log.root, project["duration"]
     width, height = validate_dimensions(project.get("width", W), project.get("height", H))
@@ -359,7 +320,7 @@ def render(log, project, board, scenes):
                 bpm=480 * len(scenes) / duration,
             )
         if any(s.get("narration", "").strip() for s in scenes):
-            from .voice import mix_voiceover
+            from instarocket.voice.synthesis import mix_voiceover
 
             music = mix_voiceover(log, project, scenes, music, work)
         if artwork and artwork.call:

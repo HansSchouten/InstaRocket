@@ -7,17 +7,9 @@ from datetime import UTC, datetime
 from decimal import Decimal
 from pathlib import Path
 
+from instarocket.storage import load, save
+
 PRICING = Path(__file__).with_name("pricing.json")
-
-
-def load(path):
-    return json.loads(path.read_text(encoding="utf-8"))
-
-
-def save(path, value):
-    temp = path.with_suffix(path.suffix + ".tmp")
-    temp.write_text(json.dumps(value, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    temp.replace(path)
 
 
 def now():

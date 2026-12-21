@@ -6,9 +6,8 @@ from itertools import count
 from pathlib import Path
 from unittest.mock import patch
 
-from instarocket import dashboard
-from instarocket.log import load, save
-from instarocket.studio import digest
+from instarocket.storage import digest, load, save
+from instarocket.studio import dashboard, editor
 
 if __package__:
     from .test_project_scope import seed_legacy_workspace
@@ -19,8 +18,8 @@ else:
 class VersionDashboardTests(unittest.TestCase):
     def setUp(self):
         root = Path(self.enterContext(tempfile.TemporaryDirectory()))
-        for module in ("dashboard", "studio"):
-            self.enterContext(patch(f"instarocket.{module}.OUTPUT", root))
+        for module in (dashboard, editor):
+            self.enterContext(patch.object(module, "OUTPUT", root))
         seed_legacy_workspace(root)
         project = root / "japan" / "project.json"
         save(project, load(project) | {"model": "gpt-6.3-astra"})
@@ -37,10 +36,15 @@ class VersionDashboardTests(unittest.TestCase):
         self.ids = count()
         self.jobs = dashboard.Jobs()
         self.launch = self.enterContext(patch.object(self.jobs, "launch"))
-        for target in ("codex.check_login", "codex.image", "media.find", "voice.install"):
+        for target in (
+            "generation.codex.check_login",
+            "generation.codex.image",
+            "generation.media.find",
+            "voice.synthesis.install",
+        ):
             self.enterContext(patch(f"instarocket.{target}", side_effect=AssertionError(target)))
-        self.ask = self.enterContext(patch("instarocket.codex.ask"))
-        self.enterContext(patch("instarocket.studio.render", side_effect=self.render))
+        self.ask = self.enterContext(patch("instarocket.generation.codex.ask"))
+        self.enterContext(patch("instarocket.studio.editor.render", side_effect=self.render))
         self.enterContext(
             patch.object(dashboard, "contact_image", side_effect=lambda p, **kw: p.name)
         )

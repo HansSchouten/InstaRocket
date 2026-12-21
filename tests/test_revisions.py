@@ -6,9 +6,9 @@ from copy import deepcopy
 from pathlib import Path
 from unittest.mock import patch
 
-from instarocket.log import load, save
-from instarocket.revisions import revise
-from instarocket.studio import Studio, digest
+from instarocket.storage import digest, load, save
+from instarocket.studio.editor import Studio
+from instarocket.studio.revisions import revise
 
 
 def update(scene, field, value):
@@ -40,12 +40,18 @@ def silent(message):
 class RevisionTests(unittest.TestCase):
     def setUp(self):
         root = Path(self.enterContext(tempfile.TemporaryDirectory()))
-        self.enterContext(patch("instarocket.studio.OUTPUT", root))
-        self.enterContext(patch("instarocket.codex.check_login", side_effect=AssertionError))
-        self.enterContext(patch("instarocket.media.find", side_effect=AssertionError))
-        self.enterContext(patch("instarocket.voice.install", side_effect=AssertionError))
-        self.ask = self.enterContext(patch("instarocket.codex.ask", side_effect=self.answer))
-        self.render = self.enterContext(patch("instarocket.studio.render", side_effect=self.export))
+        self.enterContext(patch("instarocket.studio.editor.OUTPUT", root))
+        self.enterContext(
+            patch("instarocket.generation.codex.check_login", side_effect=AssertionError)
+        )
+        self.enterContext(patch("instarocket.generation.media.find", side_effect=AssertionError))
+        self.enterContext(patch("instarocket.voice.synthesis.install", side_effect=AssertionError))
+        self.ask = self.enterContext(
+            patch("instarocket.generation.codex.ask", side_effect=self.answer)
+        )
+        self.render = self.enterContext(
+            patch("instarocket.studio.editor.render", side_effect=self.export)
+        )
         self.root = root / "sample"
         self.assets = self.root / "assets"
         self.assets.mkdir(parents=True)
@@ -221,7 +227,7 @@ class RevisionTests(unittest.TestCase):
             (log.root / "assets" / "found.jpg").write_bytes(b"new photo")
             return [photo("found.jpg", "Found")]
 
-        with patch("instarocket.media.find", side_effect=find) as lookup:
+        with patch("instarocket.generation.media.find", side_effect=find) as lookup:
             result = revise(self.studio, "draft", "Find a new photo for shot 2", silent)
             lookup.assert_called_once()
         with patch.object(self.studio, "material", side_effect=AssertionError):

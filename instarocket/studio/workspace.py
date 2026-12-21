@@ -7,10 +7,12 @@ from collections import Counter, defaultdict
 from copy import deepcopy
 from datetime import datetime
 
-from .log import load, save
-from .render import FPS, validate_dimensions
-from .studio import Studio, digest, stamp
-from .voice import check_voice
+from instarocket.rendering.video import FPS, validate_dimensions
+from instarocket.storage import digest, load, save, stamp
+from instarocket.voice.synthesis import check_voice
+
+from . import planner
+from .editor import Studio
 
 STATUSES = ("concept", "ingepland", "geplaatst")
 INITIAL_PROJECTS = {
@@ -196,6 +198,7 @@ class Workspace:
                 "folder": folder,
                 "status": "concept",
                 "when": "",
+                "planned_date": "",
                 "prompt": cfg.get("prompt", ""),
                 "mode": cfg.get("mode", "hybrid"),
                 "blueprint": cfg.get("blueprint"),
@@ -275,6 +278,8 @@ class Workspace:
         if not isinstance(defaults, dict) or not defaults.keys() <= GROUP_DEFAULTS.keys():
             raise ValueError("Ongeldige voorkeuren voor dit posttype.")
         preferences = post_settings(previous.get("defaults", GROUP_DEFAULTS) | defaults)
+        if destination != source:
+            planner.detach_folder(self._exceptions(source), key)
         # Post and blueprint records point at the stable group id, so this single
         # change moves them together without relocating media or editing snapshots.
         self.groups[key] = new_group(key, destination, name) | {
@@ -303,6 +308,22 @@ class Workspace:
         self.commit()
         return {"day": day}
 
+    def _exceptions(self, project_id):
+        return self.data.get("calendar_exceptions", {}).get(project_id, {})
+
+    def calendar_exception(self, cmd):
+        project_id = self.project(cmd.get("project_id"))
+        day, entry = planner.parse_exception(cmd, lambda key: self.folder(key, project_id))
+        exceptions = self._exceptions(project_id)
+        if entry != exceptions.get(day):
+            if entry is None:
+                del exceptions[day]
+            else:
+                exceptions[day] = entry
+            self.data.setdefault("calendar_exceptions", {})[project_id] = exceptions
+            self.commit()
+        return {"date": day}
+
     def metadata(self, cmd):
         project_id = self.project(cmd.get("project_id"))
         post = self.post(cmd["post"], project_id)
@@ -318,6 +339,7 @@ class Workspace:
         post.update(
             status=status,
             when=when,
+            planned_date=planner.concept_date(cmd, post, status),
             folder=self.folder(cmd.get("folder"), project_id),
             title=label(cmd["title"], 120),
         )
@@ -355,6 +377,7 @@ class Workspace:
             **current,
             **spec,
             "folder": folder,
+            "planned_date": planner.concept_date(cmd, current, current["status"]),
             "title": label(cmd.get("title", "").strip() or prompt.splitlines()[0][:80], 120),
             "prompt": prompt,
             "blueprint": deepcopy(bp),
@@ -440,6 +463,7 @@ class Workspace:
             post = row.copy()
             bp = post.pop("blueprint") or {}
             post.update(
+                planned_date=row.get("planned_date", ""),
                 type_id=bp.get("id", ""),
                 type_name=bp.get("name", ""),
                 stage=self.stage(key),
@@ -469,6 +493,7 @@ class Workspace:
         return {
             "projects": self.projects,
             "project_id": project_id,
+            "calendar_exceptions": self._exceptions(project_id),
             "groups": list(groups.values()),
             "posts": posts,
             "types": types,

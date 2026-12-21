@@ -1158,4 +1158,9 @@ export default function mount({ parentElement, data, setTriggerValue }) {
   });
   root.studio = update;
   update(data, setTriggerValue);
+  // Reveal the resolved route once, never the default editor markup on first paint.
+  $("#startup").hidden = true;
+  $("header").hidden = false;
+  $("main").hidden = false;
+  root.ariaBusy = "false";
 }

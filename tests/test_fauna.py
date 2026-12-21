@@ -5,9 +5,11 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from instarocket import fauna, plan
-from instarocket.log import Journal, load, save
-from instarocket.workspace import Workspace
+from instarocket.diagnostics.log import Journal
+from instarocket.faunamap import series as fauna
+from instarocket.generation import plan
+from instarocket.storage import load, save
+from instarocket.studio.workspace import Workspace
 
 
 class FaunaTest(unittest.TestCase):
@@ -15,7 +17,7 @@ class FaunaTest(unittest.TestCase):
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.space = Workspace(self.root, [], [])
         fauna.install_series(self.space)
-        self.ask = self.enterContext(patch("instarocket.codex.ask"))
+        self.ask = self.enterContext(patch("instarocket.generation.codex.ask"))
 
     def inputs(self, fmt, prompt=""):
         key = self.space.idea(

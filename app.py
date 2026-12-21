@@ -1,14 +1,13 @@
 """Streamlit entry point. The component sends explicit commands, never render-on-rerun."""
 
 from datetime import datetime
-from pathlib import Path
 
 import streamlit as st
 
-from instarocket.dashboard import command, payload, studio_jobs
-from instarocket.studio import Studio
+from instarocket.storage import ROOT
+from instarocket.studio.dashboard import command, payload, studio_jobs
+from instarocket.studio.editor import Studio
 
-ROOT = Path(__file__).resolve().parent
 st.set_page_config(
     page_title="InstaRocket · Studio",
     page_icon="🚀",
@@ -20,13 +19,14 @@ header[data-testid="stHeader"],#MainMenu,[data-testid="stToolbar"],footer{displa
 .stMainBlockContainer{max-width:none!important;padding:0!important}
 [data-testid="stMainBlockContainer"]{max-width:none!important;padding:0!important}
 [data-testid="stMainBlockContainer"] > div, .stMainBlockContainer .stVerticalBlock{gap:0}
-.stApp{background:#101113}
+.stApp{background:#101115}
 [data-testid="stDialog"] video{max-height:61vh;background:black}
 </style>""")
 
 
 @st.cache_resource
 def hub():
+    """Share one Studio job runner across Streamlit sessions."""
     return studio_jobs()
 
 
@@ -136,8 +136,12 @@ ui = ROOT / "ui"
 editor = st.components.v2.component(
     "instarocket.editor",
     html=(ui / "editor.html").read_text(encoding="utf-8"),
-    css="\n".join((ui / f).read_text(encoding="utf-8") for f in ("studio.css", "workspace.css")),
-    js="\n".join((ui / f).read_text(encoding="utf-8") for f in ("workspace.js", "editor.js")),
+    css="\n".join(
+        (ui / f).read_text(encoding="utf-8") for f in ("studio.css", "workspace.css", "planner.css")
+    ),
+    js="\n".join(
+        (ui / f).read_text(encoding="utf-8") for f in ("planner.js", "workspace.js", "editor.js")
+    ),
 )
 reply = st.session_state.pop("response", {})
 data = payload(

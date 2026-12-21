@@ -10,10 +10,10 @@ from unittest.mock import patch
 
 from PIL import Image
 
-from instarocket.log import load, save
-from instarocket.render import FPS
-from instarocket.studio import Studio, digest
-from instarocket.workspace import Workspace
+from instarocket.rendering.video import FPS
+from instarocket.storage import digest, load, save
+from instarocket.studio.editor import Studio
+from instarocket.studio.workspace import Workspace
 
 PLAN = "reel-20261220-120000-000000"
 TRAVEL = "falcotravel"
@@ -25,13 +25,13 @@ ROLES = ["Opening", "Landschap", "Vogelsoort", "Detail", "Vlucht", "Nest", "Gedr
 class WorkspaceTests(unittest.TestCase):
     def setUp(self):
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
-        self.enterContext(patch("instarocket.studio.OUTPUT", self.root))
+        self.enterContext(patch("instarocket.studio.editor.OUTPUT", self.root))
         for target in (
-            "codex.ask",
-            "codex.image",
-            "codex.check_login",
-            "media.find",
-            "voice.install",
+            "generation.codex.ask",
+            "generation.codex.image",
+            "generation.codex.check_login",
+            "generation.media.find",
+            "voice.synthesis.install",
         ):
             self.enterContext(patch("instarocket." + target, side_effect=AssertionError(target)))
 

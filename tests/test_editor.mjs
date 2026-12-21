@@ -1,127 +1,56 @@
-// In-memory fixture for the Streamlit component's command and reply protocol.
-// Run with node --test tests/test_editor.mjs. No browser, network or Codex needed.
+// Run with node --test tests/test_editor.mjs tests/test_planner.mjs.
 import assert from "node:assert/strict";
-import test from "node:test";
 import { readFileSync } from "node:fs";
-// Streamlit serves both local files as a single ES module.
-const bundle = ["workspace.js", "editor.js"]
-  .map((file) => readFileSync(new URL("../ui/" + file, import.meta.url), "utf8"))
-  .join("\n");
-const { default: mount } = await import(
-  "data:text/javascript;base64," + Buffer.from(bundle).toString("base64")
-);
+import test from "node:test";
 
-function fixture(t, initial = {}) {
-  t.mock.method(globalThis, "setTimeout", () => 0);
-  const elements = new Map(),
-    handlers = {},
-    sent = [];
-  function get(key) {
-    if (!elements.has(key)) {
-      elements.set(key, {
-        style: {},
-        hidden: true,
-        value: "",
-        setAttribute() {},
-        focus() {},
-        classList: { toggle() {} },
-        getContext: () => ({ fillRect() {}, clearRect() {} }),
-      });
-    }
-    return elements.get(key);
-  }
-  const root = {
-    classList: { toggle() {} },
-    querySelector: get,
-    querySelectorAll: () => [],
-    addEventListener(name, fn) {
-      handlers[name] = fn;
-    },
-  };
-  const draft = {
-    scenes: [1, 2].map((uid) => ({
-      uid,
-      title: "Origineel",
-      line: "Tekst",
-      file: "a.png",
-      frames: 180,
-      motion: "auto",
-      focus_x: 50,
-      focus_y: 50,
-    })),
-  };
-  const data = {
-    project: "japan",
-    settings: { duration: 12 },
-    draft,
-    defaults: draft,
-    revision: "start",
-    library: {
-      "a.png": { uid: 1, kind: "ai" },
-      "b.png": { uid: 1, kind: "ai" },
-    },
-    versions: [],
-    snapshots: {},
-    workspace: {
-      projects: { falcotravel: "FalcoTravel", faunamap: "FaunaMap", landrivals: "LandRivals" },
-      project_id: "falcotravel",
-      groups: [
-        { id: "first", name: "Reizen", default_type: "", days: [] },
-        { id: "birds", name: "Vogelreizen", default_type: "bird", days: [1, 3] },
-      ],
-      posts: [
-        {
-          id: "japan",
-          folder: "first",
-          title: "Japan",
-          status: "concept",
-          stage: "ready",
-          width: 1080,
-          height: 1920,
-          duration: 12,
-          count: 2,
-        },
-      ],
-      types: [
-        {
-          id: "bird",
-          folder: "birds",
-          name: "Vogelen",
-          width: 1920,
-          height: 1080,
-          duration: 24,
-          voice: "nl_NL-pim-medium",
-          scenes: [
-            { role: "Opening", frames: 360 },
-            { role: "Detail", frames: 360 },
-          ],
-        },
-      ],
-    },
-    ...initial,
-  };
-  const send = (key, value) => sent.push(value);
-  mount({ parentElement: { querySelector: () => root }, data, setTriggerValue: send });
-  const action = (action, i = 0) =>
-    handlers.click({
-      target: {
-        closest: (selector) => selector === "button[data-action]" && { dataset: { action, i, key: i } },
-      },
-    });
-  const update = (patch) => root.studio({ ...data, ...patch }, send);
-  function finish(id, result) {
-    update({ reply: { id }, job: { id, project: data.project, result, running: false } });
-  }
-  get("#prompt").value = "Kyoto";
-  return { sent, action, update, finish, get, handlers, data };
-}
+import { fixture } from "./component.mjs";
+
+test("the hidden workspace opens synchronously on the resolved route without an extra rerun", (t) => {
+  const html = readFileSync(new URL("../ui/editor.html", import.meta.url), "utf8");
+  assert.match(html, /<header hidden>/);
+  assert.match(html, /<main hidden>/);
+  assert.match(html, /id="ir" aria-busy="true"/);
+  const a = fixture(t, { project: "", draft: null });
+  assert.equal(a.get("header").hidden, false);
+  assert.equal(a.get("main").hidden, false);
+  assert.equal(a.get("#startup").hidden, true);
+  assert.equal(a.root.ariaBusy, "false");
+  assert.equal(a.get("#editing").hidden, true);
+  assert.equal(a.get("nav").hidden, true);
+  assert.equal(a.get(".tools").hidden, true);
+  assert.equal(a.get("#homeNav").hidden, false);
+  assert.match(a.get("#home").innerHTML, /<h1>Alle posts<\/h1>/);
+  assert.doesNotMatch(a.get("#home").innerHTML, /Weekritme|data-action="weekday"/);
+  const listener = a.handlers.click;
+  a.update({ delta: true });
+  assert.equal(a.handlers.click, listener);
+  assert.equal(a.get("#startup").hidden, true);
+  assert.deepEqual(a.sent, []);
+});
+
+test("a partial first message keeps both navigation bars hidden until the refresh completes", (t) => {
+  const a = fixture(t, { project: "", draft: null, delta: true });
+  assert.equal(a.get("header").hidden, true);
+  assert.equal(a.get("main").hidden, true);
+  assert.equal(a.get("#startup").hidden, false);
+  assert.equal(a.root.ariaBusy, "true");
+  assert.deepEqual(
+    a.sent.map((c) => c.action),
+    ["refresh"],
+  );
+  a.update({ delta: false, reply: { id: a.sent[0].id, action: "refresh" } });
+  assert.equal(a.get("header").hidden, false);
+  assert.equal(a.get("nav").hidden, true);
+  assert.equal(a.get("#homeNav").hidden, false);
+  assert.equal(a.get("#startup").hidden, true);
+});
 
 test("the brand restores the unfiltered start view even within the same project", (t) => {
   const a = fixture(t, { project: "", draft: null });
   const start = a.get("#home").innerHTML;
   assert.equal(start.match(/data-action="addGroup"/g)?.length, 1);
   assert.match(start, /<div class="projectLabel">Posttypes<\/div>/);
-  for (const section of ["types", "posts", "jobs"]) {
+  for (const section of ["types", "posts", "planner", "jobs"]) {
     a.action("group", "birds");
     a.action(section);
     if (section === "jobs") {

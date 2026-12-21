@@ -10,12 +10,12 @@ from tempfile import NamedTemporaryFile
 
 import requests
 
-from .log import Journal, load, save
-from .render import FPS
+from instarocket.diagnostics.log import Journal
+from instarocket.rendering.video import FPS
+from instarocket.storage import OUTPUT, ROOT, digest, load, save, stamp
 
-ROOT = Path(__file__).resolve().parents[1]
 MODELS = ROOT / "models" / "piper"
-CACHE = ROOT / "output" / "studio" / "speech"
+CACHE = OUTPUT / "studio" / "speech"
 REVISION = "496a42ec36e99a5b544de784a102fbbb35b9967d"
 VOICES = {
     "en_GB-cori-high": "470b4dd634c98f8a4850d7626ffc3dfc90774628eeef6605a6dd8f88f30a5903",
@@ -94,7 +94,7 @@ def speak(name, text):
 
 
 def mix_voiceover(log, project, scenes, music, work):
-    from .voicemix import mix_audio
+    from .mix import mix_audio
 
     voice = check_voice(project.get("voice", ""))
     if not voice:
@@ -112,8 +112,7 @@ def mix_voiceover(log, project, scenes, music, work):
 
 
 def script(studio, draft, direction, progress, again=False):
-    from . import codex
-    from .studio import digest, stamp
+    from instarocket.generation import codex
 
     if len(direction) > 32000:
         raise ValueError("Geef maximaal 32000 tekens regie mee.")
@@ -167,8 +166,3 @@ def script(studio, draft, direction, progress, again=False):
         save(path, lines)
     log.event("finished", success=True)
     return {"lines": lines, "tokens": log.flush()["total_tokens"]}
-
-
-if __name__ == "__main__":
-    for key in VOICES:
-        print(install(key), flush=True)

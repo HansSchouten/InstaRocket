@@ -11,8 +11,8 @@ from functools import lru_cache
 from pathlib import Path
 from threading import Timer
 
-from .log import load, save
-from .render import validate_dimensions
+from instarocket.rendering.video import validate_dimensions
+from instarocket.storage import load, save
 
 
 def environment():

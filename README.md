@@ -6,17 +6,26 @@ InstaRocket maakt een MP4 met bewegende foto's, titels, muziek, optionele voice-
 
 Dubbelklik op **Start InstaRocket.bat** en laat het venster open. De lokale [Streamlit-editor](http://127.0.0.1:8501/) opent in de browser. Je kunt ook vanuit de projectmap starten met `.\.venv\Scripts\python.exe -m streamlit run app.py`. Stop de server met Ctrl+C in het terminalvenster.
 
-## Projecten, posttypes en weekritme
+## Projecten en posttypes
 
 Klik op het raketje of **InstaRocket** om terug te gaan naar **Alle posts** van het standaardproject, net als na F5. Studio slaat openstaande montagewijzigingen eerst op.
 
 Klik linksboven op de projectnaam om te wisselen tussen **FalcoTravel**, **FaunaMap** en **LandRivals**. In hetzelfde menu vind je **Project hernoemen** en **Nieuw project**. Elk project heeft een eigen lijst met posttypes, posts en blueprints.
 
-- Kies **Nieuw posttype** in de zijbalk voor een terugkerend onderwerp, bijvoorbeeld **Vogelreizen**. Je kunt meerdere posttypes aan één weekdag koppelen, of één posttype op meerdere dagen gebruiken. Onder **Alle posts → Weekritme** kun je dit ook per dag wijzigen.
+- Kies **Nieuw posttype** in de zijbalk voor een terugkerend onderwerp, bijvoorbeeld **Vogelreizen**. Je kunt meerdere posttypes aan één weekdag koppelen of één posttype op meerdere dagen gebruiken.
 - Klik op een posttype om de posts of blueprints te filteren. Met de instellingen naast de titel kies je vaste weekdagen, de standaardblueprint en het formaat, de duur, de beeldbron en de stem voor vrije opbouw. Als je hier een ander project kiest, verhuizen het hele posttype, de bijbehorende posts en blueprints samen zodra je opslaat. Wacht hiermee tot alle taken van dat posttype klaar zijn.
-- **Nieuwe post** neemt het gekozen posttype over. Vanuit **Alle posts** kiest Studio het eerste posttype van vandaag, of het eerste van het project als er geen weekritme is ingesteld. Je kunt die keuze aanpassen. **Idee opslaan** bewaart je prompt zonder modelaanroep. **Variant maken** begint met een kopie en geeft de nieuwe post een eigen status, montage en versies.
+- **Nieuwe post** neemt het gekozen posttype over. Vanuit **Alle posts** kiest Studio het eerste posttype op de planning van vandaag, of het eerste van het project als er vandaag niets gepland is. Je kunt die keuze aanpassen. **Idee opslaan** bewaart je prompt zonder modelaanroep. **Variant maken** begint met een kopie en geeft de nieuwe post een eigen status, montage en versies.
 
-Elke post begint als **Concept**. Klik op de status op de postkaart of bij **Publicatie** om de post als **Ingepland** of **Geplaatst** te markeren, eventueel met een lokale datum en tijd. Hier kun je ook de post hernoemen of naar een ander posttype in hetzelfde project verplaatsen. Het weekritme is een geheugensteun. Je publiceert zelf en wijzigt de publicatiestatus handmatig.
+Elke post begint als **Concept**. Klik op de status op de postkaart of bij **Publicatie** om de post als **Ingepland** of **Geplaatst** te markeren, eventueel met een lokale datum en tijd. Hier kun je ook de post hernoemen of naar een ander posttype in hetzelfde project verplaatsen. Je publiceert zelf en wijzigt de publicatiestatus handmatig.
+
+## Planner
+
+Open **Planner** in het hoofdmenu van het actieve project. Stel rechts onder **Weekritme** in welke posttypes elke week terugkomen. De kalender toont deze als open plekken. Een post met de juiste datum en het bijbehorende posttype vult zo’n plek vanzelf.
+
+- Kies **Maand** voor het overzicht. Klik op een weeknummer of kies **Week** om alle posts van die week te bekijken. Met de pijlen, **Vandaag** en **Ga naar datum** wissel je van periode.
+- Klik op een datum en kies **Dag aanpassen** om bijvoorbeeld op eerste kerstdag een ander posttype te gebruiken. Vink alle posttypes uit om die dag over te slaan. Voeg eventueel een notitie toe en kies **Alleen deze dag opslaan**. Met **Weekritme herstellen** verwijder je de uitzondering en de notitie. Bestaande posts blijven in beide gevallen staan.
+- Klik op een open plek om een post te maken met die datum en dat posttype. Met het plusje bij de datum kun je ook op een vrije dag een post toevoegen. **Concept kiezen** koppelt een bestaand concept zonder datum aan deze dag.
+- Een concept met een **Plandatum** blijft een concept. Bij een overstap naar **Ingepland** of **Geplaatst** kun je de voorgestelde datum en tijd aanpassen. De kalender gebruikt dan de publicatiedatum. Het wijzigen van de planning start geen render en verbruikt geen tokens.
 
 ## De drie FaunaMap-series
 
@@ -134,12 +143,27 @@ Controleer voor publicatie de originele bronpagina's, naamsvermelding en [licent
 | --- | --- |
 | `debug/timeline.jsonl` | Tijdstempels in UTC, invoer, prompts, uitvoerschema's, zichtbare CLI-antwoorden, fotoselectie, fouten, gebruik en hervattingen. |
 | `debug/usage.json` | Per stap de duur, status, invoer, cache, uitvoer en geschatte USD-kosten, plus de cumulatieve som. |
-| `debug/pricing.json` | Kopie van de tarieventabel voor deze productie. Voor nieuwe producties kun je `instarocket/pricing.json` bijwerken. |
+| `debug/pricing.json` | Kopie van de tarieventabel voor deze productie. Voor nieuwe producties kun je `instarocket/diagnostics/pricing.json` bijwerken. |
 | `debug/ffprobe.json` | Duur, codecs, resolutie, aantal frames en bestandsgrootte na controle. |
 
 De ruwe metingen komen uit `turn.completed.usage`. Het totaal is invoer plus uitvoer. Cachetokens zitten al in de invoer. Eventuele redeneertokens zitten in de uitvoer. Interne systeemprompts en verborgen redeneerstappen zijn geen onderdeel van het rapport. Ontbrekende metingen verschijnen als onbekend. Het rapport bevat lokale paden en promptteksten. Deel het bewust.
 
 De rekenregel is `((input − cache) × invoertarief + cache × cachetarief + output × uitvoertarief) / 1.000.000`. Daar komen eventuele ingebouwde webzoekacties en de geschatte beelduitvoer bij. Zoekopdrachten bij fotobanken hebben geen OpenAI-zoektoeslag. Het rapport gebruikt [standaard API-tarieven](https://developers.openai.com/api/docs/pricing/) voor korte context, zonder aparte cachewrites, prijsopslagen of belastingen. De CLI geeft geen aparte beeldtokenmeting. Als vaste referentie gebruiken we [GPT Image 2, medium, 1024 × 1536](https://developers.openai.com/api/docs/guides/image-generation#calculating-costs) voor USD 0,041 per opgeslagen AI-foto. De werkelijke resolutie, kwaliteit en kosten kunnen verschillen. Deze vergelijking is geen factuur.
+
+## Code-indeling
+
+`app.py` start Studio en `main.py` voert een productie uit vanaf de opdrachtregel. De Python-code in `instarocket/` is per onderdeel gegroepeerd.
+
+| Map | Verantwoordelijkheid |
+| --- | --- |
+| `studio/` | Projecten, kalender, blueprints, editor, versies en wachtrij |
+| `generation/` | Codex, scèneplanning, fotobronnen en beeldselectie |
+| `faunamap/` | De drie series, hun bronmateriaal, vormgeving en logo’s |
+| `rendering/` | Videocompositie, geluid en FFmpeg |
+| `voice/` | Lokale stemmen, spraaksynthese en audiomix |
+| `diagnostics/` | Logboeken, rapportage en tarieven |
+
+`instarocket/storage.py` bevat de gedeelde paden en bestandsfuncties. De browserinterface staat in `ui/`, met de kalender in `planner.js` en `planner.css`. De mappen `output/` en `models/` staan in de projectmap.
 
 ## Opnieuw installeren en testen
 
@@ -153,4 +177,4 @@ py -3.13 -m venv .venv
 
 De unit tests gebruiken geen netwerk of Codex-tegoed. De renderer controleert ieder eindresultaat met FFprobe en laat FFmpeg het hele bestand decoderen. De standaarduitvoer is 1080 × 1920, 30 fps, H.264 en AAC-stereo.
 
-Met Node.js 20.20 of hoger kun je ook de berichten tussen de editor en Streamlit testen via `node --test tests/test_editor.mjs`. Voor het gebruik van Studio zelf volstaat de Python-omgeving met de hierboven genoemde programma's.
+Met Node.js 20.20 of hoger kun je de editor en planner testen via `node --test tests/test_editor.mjs tests/test_planner.mjs`. Voor het gebruik van Studio zelf volstaat de Python-omgeving met de hierboven genoemde programma's.

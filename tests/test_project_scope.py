@@ -6,8 +6,8 @@ from itertools import count
 from pathlib import Path
 from unittest.mock import patch
 
-from instarocket import dashboard
-from instarocket.log import save
+from instarocket.storage import save
+from instarocket.studio import dashboard, editor
 
 PLAN = "reel-20261220-120000-000000"
 
@@ -74,18 +74,18 @@ def seed_legacy_workspace(root):
 class ProjectScopeTests(unittest.TestCase):
     def setUp(self):
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
-        for module in ("dashboard", "studio"):
-            self.enterContext(patch(f"instarocket.{module}.OUTPUT", self.root))
+        for module in (dashboard, editor):
+            self.enterContext(patch.object(module, "OUTPUT", self.root))
         seed_legacy_workspace(self.root)
         self.ids = count()
         self.jobs = dashboard.Jobs()
         self.enterContext(patch.object(self.jobs, "launch", side_effect=AssertionError("job")))
         for target in (
-            "codex.check_login",
-            "codex.ask",
-            "codex.image",
-            "media.find",
-            "voice.install",
+            "generation.codex.check_login",
+            "generation.codex.ask",
+            "generation.codex.image",
+            "generation.media.find",
+            "voice.synthesis.install",
         ):
             self.enterContext(patch(f"instarocket.{target}", side_effect=AssertionError(target)))
         self.images = self.enterContext(

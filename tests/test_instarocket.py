@@ -7,13 +7,15 @@ from unittest.mock import patch
 
 from PIL import Image
 
-from instarocket.codex import environment
-from instarocket.log import PRICING, Journal, costs, load, save
-from instarocket.media import allowed, collect, export
-from instarocket.plan import types
-from instarocket.render import composition, verify
-from instarocket.report import report
-from instarocket.sound import score
+from instarocket.diagnostics.log import PRICING, Journal, costs
+from instarocket.diagnostics.report import report
+from instarocket.generation.codex import environment
+from instarocket.generation.media import collect, export
+from instarocket.generation.plan import types
+from instarocket.generation.providers import allowed
+from instarocket.rendering.render import composition, verify
+from instarocket.rendering.sound import score
+from instarocket.storage import load, save
 
 
 class Tests(unittest.TestCase):
@@ -121,7 +123,7 @@ class Tests(unittest.TestCase):
                         }
                     ],
                 )
-        with patch("instarocket.media.find", side_effect=AssertionError("network")):
+        with patch("instarocket.generation.media.find", side_effect=AssertionError("network")):
             choices, sheet = collect(self.log, board)
         self.assertTrue(sheet.is_file())
         scenes = export(self.root, board, choices, answers)
@@ -135,8 +137,8 @@ class Tests(unittest.TestCase):
     def test_no_image_call_when_limit_zero(self):
         save(self.root / "project.json", {**self.project, "max_extra_ai": 0})
         with (
-            patch("instarocket.media.find", return_value=[]),
-            patch("instarocket.codex.image") as generate,
+            patch("instarocket.generation.media.find", return_value=[]),
+            patch("instarocket.generation.codex.image") as generate,
         ):
             with self.assertRaisesRegex(ValueError, "Geen geschikte foto"):
                 collect(self.log, {"scenes": [{"id": 1, "source": "web", "query": "Kyoto"}]})
@@ -165,7 +167,9 @@ class Tests(unittest.TestCase):
             {"codec_name": "aac", "duration": "29"},
         ]
         with (
-            patch("instarocket.render.run", return_value=json.dumps({"streams": streams})),
+            patch(
+                "instarocket.rendering.render.run", return_value=json.dumps({"streams": streams})
+            ),
             self.assertRaises(RuntimeError),
         ):
             verify(Path("x"), 30)

@@ -4,8 +4,8 @@ import wave
 
 import numpy as np
 
-from .render import FPS, frame_cuts, run
-from .sound import RATE
+from instarocket.rendering.sound import RATE
+from instarocket.rendering.video import FPS, frame_cuts, run
 
 MAX_TEMPO = 1.43
 LEAD = round(0.12 * RATE)

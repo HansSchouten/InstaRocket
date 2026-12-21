@@ -10,7 +10,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from textwrap import dedent
 
-from instarocket.queueing import Jobs
+from instarocket.studio.queueing import Jobs
 
 
 def job(key, group="travel"):
@@ -178,7 +178,7 @@ class QueueTests(unittest.TestCase):
             self.assertTrue(started.wait(5))
             self.child_process("""
                 import sys, threading
-                from instarocket.queueing import Jobs
+                from instarocket.studio.queueing import Jobs
                 unexpected = threading.Event()
                 jobs = Jobs(sys.argv[1], lambda cmd, progress: unexpected.set())
                 jobs.launch({"id":"second","project_id":"birds","project":"post","action":"example"})
@@ -196,7 +196,7 @@ class QueueTests(unittest.TestCase):
         # can be committed. A fresh worker must never silently repeat that call.
         self.child_process("""
             import os, sys, threading
-            from instarocket.queueing import Jobs
+            from instarocket.studio.queueing import Jobs
             def interrupted(cmd, progress):
                 progress("Halfway")
                 os._exit(0 if cmd["id"] == "before" else 1)

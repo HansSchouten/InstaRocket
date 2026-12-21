@@ -13,9 +13,10 @@ from unittest.mock import patch
 import numpy as np
 from PIL import Image, ImageDraw
 
-from instarocket import fauna_media as fm
-from instarocket.log import Journal, save
-from instarocket.media import collect, export
+from instarocket.diagnostics.log import Journal
+from instarocket.faunamap import sources as fm
+from instarocket.generation.media import collect, export
+from instarocket.storage import save
 
 
 def picture(variant=0):

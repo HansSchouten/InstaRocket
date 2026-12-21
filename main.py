@@ -7,8 +7,9 @@ import traceback
 from datetime import datetime
 from pathlib import Path
 
-from instarocket.log import PRICING, Journal, load, save
-from instarocket.plan import edit, generate, storyboard
+from instarocket.diagnostics.log import PRICING, Journal
+from instarocket.generation.plan import edit, generate, storyboard
+from instarocket.storage import load, save
 
 
 def main():
@@ -75,7 +76,7 @@ def main():
     try:
         board = storyboard(log, project["prompt"], project["duration"], project["mode"])
         generate(log, board)
-        from instarocket.media import collect, export
+        from instarocket.generation.media import collect, export
 
         candidates, sheet = collect(log, board)
         selection = edit(log, project["prompt"], board, candidates, sheet)
@@ -83,7 +84,7 @@ def main():
             if (root / "review.json").exists():
                 log.event("review", changes=load(root / "review.json"))
             scenes = export(root, board, candidates, selection)
-        from instarocket.render import render
+        from instarocket.rendering.render import render
 
         render(log, load(root / "project.json"), board, scenes)
         success = True
@@ -98,7 +99,7 @@ def main():
         )
         if total["unknown_steps"]:
             print("Ontbrekende metingen voor stappen", total["unknown_steps"])
-        from instarocket.report import report
+        from instarocket.diagnostics.report import report
 
         report(root)
     return 0 if success else 1

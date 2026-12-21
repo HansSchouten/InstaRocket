@@ -30,6 +30,43 @@
 [hidden] {
   display: none !important;
 }
+#ir #startup {
+  margin: auto;
+  color: var(--dim);
+  font-size: 13px;
+  text-align: center;
+}
+#ir #startup::after {
+  content: "";
+  display: block;
+  width: 120px;
+  height: 2px;
+  margin-top: 12px;
+  border-radius: 2px;
+  background: linear-gradient(90deg, var(--line), var(--accent), var(--line)) 0 / 200%;
+}
+@media (prefers-reduced-motion: no-preference) {
+  #ir #startup {
+    animation: studioEnter 150ms 160ms ease-out both;
+  }
+  #ir #startup::after {
+    animation: studioLoading 900ms ease-in-out infinite alternate;
+  }
+  #ir > header,
+  #ir > main {
+    animation: studioEnter 180ms ease-out;
+  }
+}
+@keyframes studioEnter {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes studioLoading {
+  to {
+    background-position: 100%;
+  }
+}
 #ir * {
   scrollbar-width: thin;
   scrollbar-color: #42434c transparent;

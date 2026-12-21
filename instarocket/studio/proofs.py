@@ -5,7 +5,7 @@ import json
 from functools import lru_cache
 from io import BytesIO
 
-from .fauna_render import Artwork
+from instarocket.faunamap.artwork import Artwork
 
 
 def _data_url(image, fmt):

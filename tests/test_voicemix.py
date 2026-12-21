@@ -10,11 +10,12 @@ from unittest.mock import patch
 import numpy as np
 from PIL import Image
 
-from instarocket.log import Journal
-from instarocket.render import frame_cuts, render, run
-from instarocket.sound import RATE
-from instarocket.voice import VOICES
-from instarocket.voicemix import mix_audio
+from instarocket.diagnostics.log import Journal
+from instarocket.rendering.render import render
+from instarocket.rendering.sound import RATE
+from instarocket.rendering.video import frame_cuts, run
+from instarocket.voice.mix import mix_audio
+from instarocket.voice.synthesis import VOICES
 
 
 def tone(path, seconds, rate=22050, hz=440, stereo=False, padding=0.0):
@@ -102,7 +103,7 @@ class VoiceMixTests(unittest.TestCase):
         }
         scenes = [scene | {"id": 1}, scene | {"id": 2, "narration": "Een korte zin."}]
         voice = tone(self.root / "sample.wav", 2.22, padding=0.16)
-        with patch("instarocket.voice.speak", return_value=voice) as speech:
+        with patch("instarocket.voice.synthesis.speak", return_value=voice) as speech:
             render(log, project, {"mood": "calm"}, scenes)
             speech.assert_called_once_with(project["voice"], "Een korte zin.")
         raw = run(

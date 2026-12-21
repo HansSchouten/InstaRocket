@@ -4,11 +4,14 @@ import json
 import re
 from copy import deepcopy
 
-from . import codex
-from .log import Journal, load, save
-from .render import FPS
-from .studio import MAX_PROMPT, TEXT_POSITIONS, digest, stamp, validate
-from .voice import VOICES
+from instarocket.diagnostics.log import Journal
+from instarocket.faunamap.formats import TEXT_POSITIONS
+from instarocket.generation import codex
+from instarocket.rendering.video import FPS
+from instarocket.storage import digest, load, save, stamp
+from instarocket.voice.synthesis import VOICES
+
+from .editor import MAX_PROMPT, validate
 
 GLOBAL = {"caption", "hashtags", "voice"}
 SHOT = {

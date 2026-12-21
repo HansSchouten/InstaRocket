@@ -20,11 +20,11 @@ import numpy as np
 import requests
 from PIL import Image, ImageFilter, ImageOps, ImageStat
 
-from . import media
-from .fauna import COUNTRY, PHOTO, QUIZ
-from .log import load, save
+from instarocket.generation import providers
+from instarocket.storage import ROOT, load, save
 
-FORMATS = {COUNTRY, QUIZ, PHOTO}
+from .formats import COUNTRY, LENGTHS, PHOTO, QUIZ
+
 API_HOST = "api.faunamap.app"
 CDNS = {"faunamap.ams3.cdn.digitaloceanspaces.com", "faunamap.ams3.digitaloceanspaces.com"}
 INAT = {"static.inaturalist.org", "inaturalist-open-data.s3.amazonaws.com"}
@@ -32,10 +32,7 @@ BROKEN = (OSError, ValueError, KeyError, TypeError, csv.Error, Image.Decompressi
 
 
 def _library():
-    return Path(
-        os.environ.get("INSTAROCKET_FAUNA_ROOT")
-        or Path(__file__).resolve().parents[2] / "InstaPipeline"
-    )
+    return Path(os.environ.get("INSTAROCKET_FAUNA_ROOT") or ROOT.parent / "InstaPipeline")
 
 
 def _plain(value):
@@ -65,19 +62,19 @@ def _valid(url, hosts):
 
 def _file(root, relative):
     path = (root / relative).resolve()
-    if not path.is_relative_to(root.resolve()) or path.stat().st_size > media.MAX_BYTES:
+    if not path.is_relative_to(root.resolve()) or path.stat().st_size > providers.MAX_BYTES:
         raise ValueError("Ongeldig mediabestand.")
     return path.read_bytes()
 
 
-def _get(url, hosts, params=None, limit=media.MAX_BYTES):
+def _get(url, hosts, params=None, limit=providers.MAX_BYTES):
     """Bound downloads and never send a configured URL through a redirect."""
     if not _valid(url, hosts):
         raise ValueError("Ongeldige mediabron.")
     with requests.get(
         url,
         params=params,
-        headers=media.HEADERS,
+        headers=providers.HEADERS,
         timeout=(5, 12),
         allow_redirects=False,
         stream=True,
@@ -399,11 +396,11 @@ def _remote(shot, names):
         "sea",
         "bay",
     }
-    for provider in (media.commons, media.openverse, media.wordpress):
+    for provider in (providers.commons, providers.openverse, providers.wordpress):
         try:
             for item in provider(query):
                 title = _key(item["title"])
-                if not media.allowed(item["url"]) or not item["author"] or not item["page"]:
+                if not providers.allowed(item["url"]) or not item["author"] or not item["page"]:
                     continue
                 if scientific:
                     if " " + _key(scientific) + " " not in " " + title + " ":
@@ -418,7 +415,7 @@ def _remote(shot, names):
 def _bytes(photo):
     if "_local" in photo:
         return _file(*photo["_local"])
-    return _get(photo["url"], media.HOSTS | INAT | CDNS)
+    return _get(photo["url"], providers.HOSTS | INAT | CDNS)
 
 
 def _assess(data, photo, project):
@@ -618,7 +615,7 @@ def _bird(log, project, shot, country, slot):
 def collect_fauna(log, project, board):
     kind = project["blueprint"]["format"]
     scenes = board["scenes"]
-    if len(scenes) != {PHOTO: 3, QUIZ: 4, COUNTRY: 5}[kind]:
+    if len(scenes) != LENGTHS[kind]:
         raise ValueError("Het aantal scènes past niet bij het gekozen FaunaMap-posttype.")
     rows = {}
     country = board.get("country", "") if kind == COUNTRY else ""

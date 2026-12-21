@@ -10,12 +10,13 @@ from unittest.mock import patch
 
 from PIL import Image
 
-from instarocket.blueprint import make_blueprint
-from instarocket.codex import frame_description, image
-from instarocket.log import Journal, load, save
-from instarocket.media import collect, export
-from instarocket.plan import edit, storyboard
-from instarocket.render import composition
+from instarocket.diagnostics.log import Journal
+from instarocket.generation.codex import frame_description, image
+from instarocket.generation.media import collect, export
+from instarocket.generation.plan import edit, storyboard
+from instarocket.rendering.render import composition
+from instarocket.storage import load, save
+from instarocket.studio.blueprint import make_blueprint
 
 
 class BlueprintTest(unittest.TestCase):
@@ -79,7 +80,7 @@ class BlueprintTest(unittest.TestCase):
         )
 
     def test_snapshot_is_local_and_tracks_selected_images(self):
-        with patch("instarocket.codex.ask", side_effect=AssertionError):
+        with patch("instarocket.generation.codex.ask", side_effect=AssertionError):
             template = self.snapshot()
         self.draft["scenes"][0]["frames"] = 60
         self.roles[1] = "changed"
@@ -144,7 +145,9 @@ class BlueprintTest(unittest.TestCase):
             ]
             for s in subjects
         ]
-        with patch("instarocket.plan.ask", side_effect=[board_answer, edit_answer]) as ask:
+        with patch(
+            "instarocket.generation.plan.ask", side_effect=[board_answer, edit_answer]
+        ) as ask:
             board = storyboard(self.log, self.brief, 12, "hybrid")
             selection = edit(self.log, self.brief, board, photos, self.root / "sheet.jpg")
             self.assertEqual(board, storyboard(self.log, self.brief, 12, "hybrid"))
@@ -168,7 +171,7 @@ class BlueprintTest(unittest.TestCase):
         self.assertEqual([s["motion"] for s in final], ["in", "still", "out"])
         self.assertEqual([s["frames"] for s in final], [90, 120, 150])
         self.assertEqual([s["source"] for s in final], ["ai", "web", "web"])
-        with patch("instarocket.render.titles"):
+        with patch("instarocket.rendering.render.titles"):
             composition(self.root, self.root, final, 12, "track.wav")
         self.assertEqual([s["frame"] for s in load(self.root / "montage.json")], [0, 90, 210])
         self.assertIn("#Colombia #Andes", (self.root / "post.txt").read_text(encoding="utf-8"))
@@ -179,7 +182,7 @@ class BlueprintTest(unittest.TestCase):
         self.assertEqual(self.snapshot()["voice"], "")
         board = {"scenes": [{"id": 1, "subject": "Andes"}]}
         answer = {"scenes": [{"choice": 1}], "caption": "Andes", "hashtags": ["#Andes"]}
-        with patch("instarocket.plan.ask", return_value=answer) as ask:
+        with patch("instarocket.generation.plan.ask", return_value=answer) as ask:
             edit(self.log, self.brief, board, [[{"title": "Andes"}]], None)
             self.assertNotIn("narration", json.dumps(ask.call_args.args[2]))
             self.assertNotIn("voice-over", ask.call_args.args[1])
@@ -196,8 +199,8 @@ class BlueprintTest(unittest.TestCase):
             Image.new("RGB", (36, 36), "green").save(target)
 
         with (
-            patch("instarocket.media.find", return_value=[]),
-            patch("instarocket.codex.image", side_effect=fake_image) as generate,
+            patch("instarocket.generation.media.find", return_value=[]),
+            patch("instarocket.generation.codex.image", side_effect=fake_image) as generate,
         ):
             with self.assertRaisesRegex(ValueError, "Geen geschikte foto"):
                 collect(self.log, board)
@@ -218,7 +221,7 @@ class BlueprintTest(unittest.TestCase):
             "caption": "Andes",
             "hashtags": ["#Andes"],
         }
-        with patch("instarocket.plan.ask", return_value=answer) as ask:
+        with patch("instarocket.generation.plan.ask", return_value=answer) as ask:
             edit(self.log, self.brief, board, [[{"title": "Andes"}]] * 4, None)
             self.assertIn("[6, 6, 6, 6]", ask.call_args.args[1])
 
@@ -231,7 +234,7 @@ class BlueprintTest(unittest.TestCase):
         source.write_bytes((self.root / "new.png").read_bytes())
         with (
             patch.dict(os.environ, {"CODEX_HOME": str(self.root)}),
-            patch("instarocket.codex.ask", return_value=str(source)) as ask,
+            patch("instarocket.generation.codex.ask", return_value=str(source)) as ask,
             self.log.track("Mock", ai=True),
         ):
             image(self.log, "A hummingbird", self.root / "copy.png")
@@ -243,7 +246,7 @@ class BlueprintTest(unittest.TestCase):
         template["scenes"][0]["frames"] = 60
         save(self.root / "project.json", {"blueprint": template})
         with (
-            patch("instarocket.plan.ask", side_effect=AssertionError),
+            patch("instarocket.generation.plan.ask", side_effect=AssertionError),
             self.assertRaises(ValueError),
         ):
             storyboard(self.log, self.brief, 12, "hybrid")

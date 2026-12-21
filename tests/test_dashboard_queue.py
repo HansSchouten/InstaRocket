@@ -7,8 +7,8 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from instarocket import dashboard
-from instarocket.log import save
+from instarocket.storage import save
+from instarocket.studio import dashboard, editor
 
 TRAVEL = "falcotravel"
 FAUNA = "faunamap"
@@ -17,14 +17,14 @@ FAUNA = "faunamap"
 class DashboardQueueTests(unittest.TestCase):
     def setUp(self):
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
-        for module in ("dashboard", "studio"):
-            self.enterContext(patch(f"instarocket.{module}.OUTPUT", self.root))
+        for module in (dashboard, editor):
+            self.enterContext(patch.object(module, "OUTPUT", self.root))
         for target in (
-            "codex.check_login",
-            "codex.ask",
-            "codex.image",
-            "media.find",
-            "voice.install",
+            "generation.codex.check_login",
+            "generation.codex.ask",
+            "generation.codex.image",
+            "generation.media.find",
+            "voice.synthesis.install",
         ):
             self.enterContext(patch(f"instarocket.{target}", side_effect=AssertionError(target)))
 

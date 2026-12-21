@@ -574,7 +574,6 @@
 #ir #projectBar,
 #ir .projectSelect,
 #ir .dayOptions label,
-#ir .weekTitle,
 #ir .queueSwitch,
 #ir .taskState {
   display: flex;
@@ -782,70 +781,6 @@
 #ir .group .dot {
   margin: 0 4px;
 }
-#ir #home .weekTitle {
-  font-size: 13px;
-  font-weight: 600;
-  margin: 24px 0 10px;
-  color: #caccd6;
-}
-#ir .weekTitle svg {
-  width: 15px;
-  height: 15px;
-}
-.week {
-  display: grid;
-  grid-template-columns: repeat(7, minmax(78px, 1fr));
-  overflow: auto;
-  gap: 7px;
-}
-#ir .day {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  gap: 4px;
-  align-items: center;
-  justify-items: start;
-  width: 100%;
-  color: #9293a1;
-  background: #191a20;
-  text-align: left;
-  min-height: 63px;
-  padding: 10px 12px;
-  border: 1px solid #2a2b31;
-  font-size: 12px;
-}
-#ir .day strong {
-  grid-column: span 2;
-  font-size: 12px;
-  font-weight: 600;
-}
-#ir .day svg {
-  width: 15px;
-  height: 15px;
-  color: #777987;
-}
-#ir .day span {
-  color: #edeef4;
-  text-overflow: ellipsis;
-  overflow: hidden;
-  max-width: 100%;
-}
-#ir .day small {
-  color: var(--dim);
-}
-#ir .day.today {
-  border-color: #ff8a7159;
-  background: #ff79530e;
-}
-#ir .day.today strong {
-  color: #ff997f;
-}
-#ir .day:hover {
-  background: #27282f;
-  border-color: #595a61;
-}
-#ir .day:hover svg {
-  color: var(--peach);
-}
 #ir .dayOptions {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
@@ -1022,14 +957,6 @@
 @media (max-width: 730px) {
   #ir.atHome .brand {
     flex: 1;
-  }
-  #ir .week {
-    gap: 5px;
-    grid-template-columns: repeat(7, minmax(46px, 1fr));
-  }
-  #ir .day {
-    padding: 6px;
-    min-height: 54px;
   }
   #ir .group span small {
     display: none;
