@@ -1,0 +1,203 @@
+/* Match the height of the format and source controls, including inside the compact forms. */
+#ir .field .voiceTrigger {
+  margin: 0;
+  width: 100%;
+  min-height: 43px;
+  padding: 0 11px;
+  background: #101116;
+  border-color: #35363f;
+  justify-content: flex-start;
+  font-weight: 500;
+  gap: 7px;
+}
+#ir .field .voiceTrigger:hover {
+  background: var(--raised);
+  border-color: #555662;
+}
+.voiceTrigger span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+#ir .voiceTrigger small,
+#ir .voiceTrigger svg:last-child {
+  color: var(--dim);
+}
+#ir .voiceTrigger svg:first-child {
+  color: var(--peach);
+}
+#ir .voiceTrigger svg:last-child {
+  margin-left: auto;
+  width: 15px;
+}
+#ir #voicePicker {
+  /* Keep the tabs still when switching between one voice and a long list. */
+  --voice-top: max(3dvh, 50dvh - 250px);
+  padding: 0;
+  margin: var(--voice-top) auto auto;
+  width: min(520px, 95vw);
+  max-width: 95vw;
+  max-height: calc(97dvh - var(--voice-top));
+  background: #1b1c22;
+  color: var(--ink);
+  box-shadow: 0 30px 100px #0009;
+  border: 1px solid #41424b;
+  border-radius: 16px;
+  font: inherit;
+}
+#voicePicker::backdrop {
+  background: #040609ae;
+  backdrop-filter: blur(6px);
+}
+.voiceBody {
+  --side: 22px;
+  display: flex;
+  flex-direction: column;
+  max-height: calc(97dvh - var(--voice-top) - 2px);
+  padding: 5px var(--side) 20px;
+}
+#ir #voiceTitle {
+  font-size: 19px;
+}
+.voiceTabs {
+  display: flex;
+  padding: 4px;
+  gap: 4px;
+  background: #111217;
+  border-radius: 10px;
+}
+#ir .voiceTabs button {
+  flex: 1;
+  padding: 0 5px;
+  min-height: 36px;
+  color: #bec0cb;
+  font-size: 13px;
+}
+#ir .voiceTabs small {
+  color: var(--dim);
+  font-size: 12px;
+}
+#ir .voiceTabs [aria-selected="true"] {
+  background: #303138;
+  color: var(--ink);
+  box-shadow: 0 1px 5px #0004;
+}
+#ir .voiceTabs [aria-selected="true"] small {
+  color: var(--peach);
+}
+.voiceColumns {
+  display: flex;
+  justify-content: space-between;
+  color: var(--dim);
+  font-size: 12px;
+  padding: 17px 46px 6px 54px;
+}
+#voiceList {
+  max-height: 332px;
+  min-height: 65px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+  margin: 0 -12px;
+  padding: 0 2px 0 12px;
+}
+.voiceRow {
+  display: flex;
+  align-items: center;
+  margin: 2px 0;
+  border-radius: 9px;
+  padding: 0 8px;
+  min-height: 53px;
+}
+.voiceRow:hover {
+  background: #ffffff08;
+}
+#ir .voicePlay {
+  width: 32px;
+  min-height: 32px;
+  padding: 0;
+  background: #31323b;
+  border-radius: 50%;
+  flex: none;
+}
+#ir .voicePlay svg {
+  width: 13px;
+  height: 13px;
+}
+#ir .voicePlay:not(:disabled):hover,
+#ir .voicePlay[aria-pressed="true"] {
+  background: var(--peach);
+  color: #25120e;
+}
+#ir .voiceChoice {
+  text-align: left;
+  min-height: 52px;
+  padding: 0 0 0 13px;
+  flex: 1;
+  gap: 12px;
+}
+#ir .voiceChoice:focus-visible,
+#ir .voicePlay:focus-visible {
+  outline-offset: -2px;
+}
+#ir .voiceChoice:hover {
+  background: transparent;
+}
+.voiceChoice small {
+  color: var(--dim);
+  display: block;
+  font-weight: 400;
+  font-size: 12px;
+}
+.voiceTime {
+  margin-left: auto;
+  font-size: 13px;
+  color: #ccced7;
+  font-weight: 400;
+}
+#ir .voiceChoice svg {
+  margin-right: 8px;
+  visibility: hidden;
+}
+#ir .voiceChoice[aria-pressed="true"] svg {
+  visibility: visible;
+}
+#ir .voiceRow:has(.voiceChoice[aria-pressed="true"]),
+#ir .voiceOff[aria-pressed="true"] {
+  background: #ff765c17;
+  color: var(--peach);
+}
+#voiceError:not(:empty) {
+  color: #ffadb3;
+  margin-top: 12px;
+}
+#voicePicker .foot {
+  justify-content: flex-end;
+  margin-top: 16px;
+  border-top: 1px solid #36373f;
+  padding-top: 16px;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+#ir .voiceOff {
+  padding: 0 9px;
+  margin-right: auto;
+  font-size: 13px;
+  color: #bec0cb;
+}
+@media (max-width: 490px) {
+  #ir .formrow:has(.voiceTrigger) > .field {
+    flex-basis: 100%;
+  }
+  .voiceBody {
+    --side: 14px;
+  }
+  .voiceTabs small,
+  #voicePicker .foot .flat {
+    display: none;
+  }
+  #ir .voiceTabs button,
+  #ir #voicePicker .foot button {
+    padding: 0 5px;
+    font-size: 12px;
+  }
+}

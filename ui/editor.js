@@ -53,9 +53,11 @@ export default function mount({ parentElement, data, setTriggerValue }) {
     search: "M18 10.5a7.5 7.5 0 1 1-15 0 7.5 7.5 0 1 1 15 0Zm-2 5.5 5 5",
     sliders: "M3 6h4m4 0h10M3 18h10m4 0h4M7 4h4v4H7zm6 12h4v4h-4Z",
     clock: "M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0M12 7v5l4 2",
+    info: "M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M12 11v5m0-9v.25",
     copy: "M9 9h12v12H9zM5 15H3V3h12v2",
     grid: "M3 3h7v7H3zm11 0h7v7h-7zM3 14h7v7H3zm11 0h7v7h-7z",
     remove: "M4 7h16M7 7l1 14h8l1-14M10 4h4m-3 7v6m3-6v6",
+    more: "M5 11.35a.65.65 0 1 1 0 1.3.65.65 0 1 1 0-1.3M12 11.35a.65.65 0 1 1 0 1.3.65.65 0 1 1 0-1.3M19 11.35a.65.65 0 1 1 0 1.3.65.65 0 1 1 0-1.3",
   };
   const icon = (n) =>
     `<svg aria-hidden="true" viewBox="0 0 24 24" fill="${["play", "pause", "next", "prev"].includes(n) ? "currentColor" : "none"}" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="${paths[n] || paths.upload}"/></svg>`;
@@ -104,13 +106,18 @@ export default function mount({ parentElement, data, setTriggerValue }) {
   const offset = (i) => doc.scenes.slice(0, i).reduce((a, s) => a + s.frames, 0) / 30;
   const view = $("#canvas"),
     ctx = view.getContext("2d");
-  function toast(msg, bad = false) {
+  function toast(msg, bad = false, undoPost = "") {
     const t = $("#toast");
     t.hidden = false;
     t.textContent = msg;
+    if (undoPost)
+      t.insertAdjacentHTML(
+        "beforeend",
+        `<button class="link" data-action="restorePost" data-key="${esc(undoPost)}">Ongedaan maken</button>`,
+      );
     t.className = bad ? "error" : "";
     clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => (t.hidden = true), bad ? 8000 : 3300);
+    toastTimer = setTimeout(() => (t.hidden = true), bad || undoPost ? 8000 : 3300);
   }
   function status() {
     $("#saved").innerHTML = changed ? "Opslaan…" : icon("cloud") + "Opgeslagen";
@@ -143,6 +150,11 @@ export default function mount({ parentElement, data, setTriggerValue }) {
         close,
         toast,
         emit,
+        navigate,
+        pause: () => {
+          spoken?.pause();
+          pause();
+        },
         versionLabel,
         showPlan,
         pad,
@@ -153,9 +165,20 @@ export default function mount({ parentElement, data, setTriggerValue }) {
           busy: (!!pending && !["save", "poll", "refresh"].includes(pending.action)) || queue.length > 0,
         }),
         open: (project) => navigate("open", { project }),
+        setVoice: (voice) => {
+          if ((doc.voice || "") === voice) return;
+          remember();
+          doc.voice = voice;
+          $("#listenArea").textContent = "";
+          dirty();
+        },
         listen: (voice, text) => {
+          if (pending?.action === "listen" || queue.some((cmd) => cmd.action === "listen")) {
+            toast("Er wordt al een scène ingesproken.");
+            return;
+          }
           spoken?.pause();
-          toast("Spraak voorbereiden…");
+          $("#listenArea").textContent = "Scène wordt lokaal ingesproken…";
           emit("listen", { voice, text }, false);
         },
       })
@@ -516,6 +539,8 @@ export default function mount({ parentElement, data, setTriggerValue }) {
     $("#modal").scrollTop = 0;
   }
   function close() {
+    if ($("#voicePicker").open) $("#voicePicker").close();
+    if ($("#trashConfirm").open) $("#trashConfirm").close();
     $("#shade").hidden = true;
     $("#modal").innerHTML = "";
   }
@@ -568,7 +593,8 @@ export default function mount({ parentElement, data, setTriggerValue }) {
       ${plan.scenes.map((s) => `<div class="field"><label>${pad(s.id)} · ${s.existing ? esc(s.existing) + " (bewaard)" : s.source === "ai" ? "AI-beeld" : "Webfoto"} · ${esc(s.subject)}</label><textarea rows="${s.source === "ai" ? 3 : 1}" maxlength="32000" class="shot" ${s.existing ? "readonly" : ""}>${esc(s.source === "ai" ? s.image_prompt : s.query)}</textarea></div>`).join("")}
       ${plan.narration?.length ? `<h3>Voice-over aanpassen</h3><p class="description">Verkort zo nodig de zin van een scène. Laat een veld leeg voor stilte.</p>${plan.narration.map((line, i) => `<div class="field"><label for="retry${i}">Scène ${pad(i + 1)}</label><textarea rows="2" class="retry" maxlength="400" id="retry${i}">${esc(line)}</textarea></div>`).join("")}` : ""}
       ${hybrid ? `<label for="extra">Extra AI-beelden bij ontbrekende webfoto’s (limiet voor de hele Reel)</label><input type="number" min="0" max="16" id="extra" value="${Number(plan.extra ?? 2)}">` : ""}`,
-      `<span class="muted">Gebruikt Codex</span>${btn("build", "Post in wachtrij", "plus", "primary")}`,
+      (desk?.removeButton(name) || "") +
+        `<span class="muted">Gebruikt Codex</span>${btn("build", "Post in wachtrij", "plus", "primary")}`,
     );
     board = name;
   }
@@ -630,7 +656,7 @@ export default function mount({ parentElement, data, setTriggerValue }) {
         <div class="field"><label for="hashtags">Hashtags</label><input id="hashtags" value="${esc(doc.hashtags)}"></div>
         <div class="subhead"><h2>Bericht met credits</h2>${btn("copy", "Kopieer bericht", "copy")}</div><div class="credits">${esc(postText())}</div>
         ${cfg.settings?.blueprint?.format === "photo-of-the-week" ? '<p class="description">Vraag de fotograaf toestemming vóór je de communityfoto op Instagram plaatst. De standaardvideo is stil zodat je zelf audio kunt kiezen.</p>' : ""}<p class="description">Credits volgen de huidige fotokeuze. Controleer de bronpagina’s en licenties voor publicatie.</p></div>
-        <div class="block"><h2>Gerenderde versies</h2>${videos()}</div>`;
+        <div class="block"><h2>Gerenderde versies</h2>${videos()}</div>${desk?.removeButton(cfg.project) || ""}`;
       return;
     }
     const original = cfg.usage.filter((s) => s.origin),
@@ -659,13 +685,13 @@ export default function mount({ parentElement, data, setTriggerValue }) {
         )
         .join("")}</div>`;
   }
-  function poll() {
+  function poll(delay = 2300) {
     clearTimeout(pollTimer);
     pollTimer = setTimeout(() => {
       if (!root.isConnected) return;
       if (pending) poll();
       else emit("poll", {}, false);
-    }, 2300);
+    }, delay);
   }
   function result(res, request) {
     if (res.lines) {
@@ -679,7 +705,7 @@ export default function mount({ parentElement, data, setTriggerValue }) {
         return;
       }
       remember();
-      doc.voice ||= cfg.settings.blueprint?.format ? "en_GB-cori-high" : "nl_NL-pim-medium";
+      doc.voice ||= cfg.settings.blueprint?.format ? defaultPiper(cfg.voices) : "nl_NL-pim-medium";
       doc.scenes.forEach((s, i) => (s.narration = res.lines[i]));
       dirty();
       refresh();
@@ -820,6 +846,7 @@ export default function mount({ parentElement, data, setTriggerValue }) {
     cfg = data.delta ? { ...cfg, ...data } : data;
     if (switched) {
       ownJob = null;
+      $("#toast").hidden = true;
       close();
     }
     lastSnapshot = cfg.project || "none";
@@ -830,10 +857,13 @@ export default function mount({ parentElement, data, setTriggerValue }) {
       init();
     } else if (doc && !data.delta) loadImages();
     else if (!doc && !data.delta && !reply.id) desk?.home();
+    if (reply.action === "request_trash") desk?.askTrash(reply.post);
     if (pending && reply.id === pending.id) {
       const command = pending;
       pending = null;
       if (reply.error) {
+        if ((command.action === "listen" || queue.some((cmd) => cmd.action === "listen")) && $("#listenArea"))
+          $("#listenArea").textContent = "";
         queue = [];
         if (ownJob?.id === reply.id) ownJob = null;
         toast(reply.error, true);
@@ -854,12 +884,13 @@ export default function mount({ parentElement, data, setTriggerValue }) {
           toast("Versie in de montage geladen. Ongedaan maken is mogelijk.");
         }
         if (reply.files) result(reply, command);
-        if (reply.wav) {
+        if (reply.wav && mode === "speech" && command.voice === doc.voice) {
           spoken?.pause();
           spoken = new Audio(reply.wav);
           spoken.controls = true;
           if ($("#listenArea")) $("#listenArea").replaceChildren(spoken);
-          spoken.play().catch(() => toast("Druk op afspelen bij het stemvoorbeeld."));
+          if (!$("#voicePicker").open)
+            spoken.play().catch(() => toast("Druk op afspelen bij het stemvoorbeeld."));
         }
         desk?.reply(reply);
         if (["metadata", "final"].includes(reply.action) && mode === "post") panel("post");
@@ -869,6 +900,12 @@ export default function mount({ parentElement, data, setTriggerValue }) {
     const waiting = cfg.queue?.some((j) => j.state === "pending" || j.state === "running");
     clearTimeout(pollTimer);
     if (waiting || job.running || desk?.watching()) poll();
+    else if (!cfg.project && cfg.workspace?.trash?.length) {
+      // The server owns cleanup. Refresh an idle tab just after the next expiry.
+      const expiry = Math.min(...cfg.workspace.trash.map((p) => Date.parse(p.expires_at)));
+      const remaining = expiry - Date.now();
+      poll(remaining > 0 ? remaining + 500 : 60000);
+    }
     $("#progress").hidden = !job.running;
     $("#render").disabled = !!job.running || !doc;
     if (job.running) {
@@ -894,13 +931,12 @@ export default function mount({ parentElement, data, setTriggerValue }) {
   }
   root.addEventListener("input", (e) => {
     const f = e.target.id;
-    if (e.target.classList?.contains("narrate") || f === "voice") {
+    if (e.target.classList?.contains("narrate")) {
       if (previous !== f) {
         remember();
         previous = f;
       }
-      if (f === "voice") doc.voice = e.target.value;
-      else doc.scenes[+e.target.dataset.i].narration = e.target.value;
+      doc.scenes[+e.target.dataset.i].narration = e.target.value;
       dirty();
       return;
     }
@@ -941,6 +977,7 @@ export default function mount({ parentElement, data, setTriggerValue }) {
     if (e.target.id === "showLocal") $$("details.local").forEach((el) => (el.hidden = !e.target.checked));
   });
   root.addEventListener("keydown", (e) => {
+    if ($("#trashConfirm").open || $("#voicePicker").open) return;
     if (e.key === "Escape") {
       close();
       $(".stage").classList.remove("large");
@@ -971,6 +1008,10 @@ export default function mount({ parentElement, data, setTriggerValue }) {
   });
   root.addEventListener("dragend", () => (drag = -1));
   root.addEventListener("click", (e) => {
+    if (e.target === $("#trashConfirm") || e.target === $("#voicePicker")) {
+      e.target.close();
+      return;
+    }
     if (e.target === $("#shade")) {
       close();
       return;

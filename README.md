@@ -12,15 +12,23 @@ Klik op het raketje of **InstaRocket** om terug te gaan naar **Alle posts** van 
 
 Klik linksboven op de projectnaam om te wisselen tussen **FalcoTravel**, **FaunaMap** en **LandRivals**. In hetzelfde menu vind je **Project hernoemen** en **Nieuw project**. Elk project heeft een eigen lijst met posttypes, posts en blueprints.
 
-- Kies **Nieuw posttype** in de zijbalk voor een terugkerend onderwerp, bijvoorbeeld **Vogelreizen**. Je kunt meerdere posttypes aan één weekdag koppelen of één posttype op meerdere dagen gebruiken.
-- Klik op een posttype om de posts of blueprints te filteren. Met de instellingen naast de titel kies je vaste weekdagen, de standaardblueprint en het formaat, de duur, de beeldbron en de stem voor vrije opbouw. Als je hier een ander project kiest, verhuizen het hele posttype, de bijbehorende posts en blueprints samen zodra je opslaat. Wacht hiermee tot alle taken van dat posttype klaar zijn.
+- Kies **Nieuw posttype** in de zijbalk voor een terugkerend onderwerp, bijvoorbeeld **Vogelreizen**.
+- Klik op een posttype om de posts of blueprints te filteren. Met de instellingen naast de titel kies je de standaardblueprint en het formaat, de duur, de beeldbron en de stem voor vrije opbouw. Als je hier een ander project kiest, verhuizen het hele posttype, de bijbehorende posts en blueprints samen zodra je opslaat. Wacht hiermee tot alle taken van dat posttype klaar zijn.
 - **Nieuwe post** neemt het gekozen posttype over. Vanuit **Alle posts** kiest Studio het eerste posttype op de planning van vandaag, of het eerste van het project als er vandaag niets gepland is. Je kunt die keuze aanpassen. **Idee opslaan** bewaart je prompt zonder modelaanroep. **Variant maken** begint met een kopie en geeft de nieuwe post een eigen status, montage en versies.
 
 Elke post begint als **Concept**. Klik op de status op de postkaart of bij **Publicatie** om de post als **Ingepland** of **Geplaatst** te markeren, eventueel met een lokale datum en tijd. Hier kun je ook de post hernoemen of naar een ander posttype in hetzelfde project verplaatsen. Je publiceert zelf en wijzigt de publicatiestatus handmatig.
 
+## Posts verwijderen en terugzetten
+
+Klik met rechts op een postkaart of gebruik **⋯ → Verwijderen**. In een geopend idee, storyboard of de postinstellingen staat **Verwijderen** onderaan. In de montage vind je de optie onder **⋯** rechtsboven en bij **Publicatie**. Vanuit de videovoorvertoning kies je **Post verwijderen**. Bevestig de naam van de post in het venster. Een lopende taak moet eerst klaar zijn.
+
+De post verdwijnt uit **Posts** en de **Planner**. Studio annuleert wachtende taken en verwijdert alle wachtrijregels van de post, ook geslaagde en mislukte taken. Gebruik meteen **Ongedaan maken** of ga binnen zeven dagen naar **Posts → Prullenbak → Terugzetten**. De prullenbak verschijnt zodra er een verwijderde post in het actieve project staat. Je ziet per post tot wanneer herstel mogelijk is. Bij herstel komen de opgeslagen montage, versies, status en planning terug. De wachtrijgeschiedenis blijft verwijderd.
+
+Na **7 × 24 uur** verwijdert Studio de post met de bijbehorende productie- en montagemappen, inclusief alle renders. De lokale server regelt dit ook als het tabblad gesloten is. Staat de server uit, dan ruimt Studio verlopen posts op zodra je de app weer opent. Blueprints, andere posts en berichten die je al op sociale media hebt geplaatst blijven bestaan.
+
 ## Planner
 
-Open **Planner** in het hoofdmenu van het actieve project. Stel rechts onder **Weekritme** in welke posttypes elke week terugkomen. De kalender toont deze als open plekken. Een post met de juiste datum en het bijbehorende posttype vult zo’n plek vanzelf.
+Open **Planner** in het hoofdmenu van het actieve project. Stel rechts onder **Weekritme** in welke posttypes elke week terugkomen. Je kunt meerdere posttypes aan één weekdag koppelen of één posttype op meerdere dagen gebruiken. De kalender toont deze als open plekken. Een post met de juiste datum en het bijbehorende posttype vult zo’n plek vanzelf.
 
 - Kies **Maand** voor het overzicht. Klik op een weeknummer of kies **Week** om alle posts van die week te bekijken. Met de pijlen, **Vandaag** en **Ga naar datum** wissel je van periode.
 - Klik op een datum en kies **Dag aanpassen** om bijvoorbeeld op eerste kerstdag een ander posttype te gebruiken. Vink alle posttypes uit om die dag over te slaan. Voeg eventueel een notitie toe en kies **Alleen deze dag opslaan**. Met **Weekritme herstellen** verwijder je de uitzondering en de notitie. Bestaande posts blijven in beide gevallen staan.
@@ -37,7 +45,7 @@ Kies **FaunaMap** linksboven. De drie posttypes hebben ieder een eigen, bewerkba
 | Guess the Bird | Donderdag, 24 s. Quizvraag, aflopende klok, onthulling en uitnodiging. | IJsvogel. Geef één subtiele hint over hoe hij jaagt. |
 | Photo of the Week | Zondag, 12 s. Eén communityfoto, een detail en de naam van de fotograaf. Standaard stil. | Week 51 van 2026. Geef voorrang aan een expressieve houding en een rustige achtergrond. |
 
-Schrijf je opdracht gerust in het Nederlands. De drie series gebruiken standaard Engelse tekst en captions. De quiz en het landenportret gebruiken de lokale Engelse Piper-stem Cori. De vaste blueprintfuncties zorgen voor de beeldopbouw. In de quiz blijven de eerste twee scènes geheel vrij van vogelfoto’s. Als er geen geschikte opname is, geeft de quiz een aanwijzing zonder vogelgeluid. Een landschapsfoto op de aangegeven locatie kan in een landenportret een ontbrekend soortbeeld opvangen.
+Schrijf je opdracht gerust in het Nederlands. De drie series gebruiken standaard Engelse tekst en captions. Bij een nieuwe installatie gebruiken de quiz en het landenportret de lokale Engelse Piper-stem Lessac. Bestaande blueprints behouden hun stem. De vaste blueprintfuncties zorgen voor de beeldopbouw. In de quiz blijven de eerste twee scènes geheel vrij van vogelfoto’s. Als er geen geschikte opname is, geeft de quiz een aanwijzing zonder vogelgeluid. Een landschapsfoto op de aangegeven locatie kan in een landenportret een ontbrekend soortbeeld opvangen.
 
 De fotoselectie gebruikt beschikbare beelden, soortnamen en audio uit de naastgelegen map `../InstaPipeline`, plus online bronnen voor natuurbeelden. Stel desgewenst `INSTAROCKET_FAUNA_ROOT` in op een ander pad. Studio voert geen scripts uit de oude applicatie uit. Voor de weekfoto leest Studio de bestaande `TOP_OBSERVATIONS_URL` uit de omgeving of de lokale configuratie van InstaPipeline en kan het terugvallen op gearchiveerde waarnemingen uit de gevraagde periode. Zonder weeknummer of prompt gebruikt Studio de laatste zeven dagen. Als er geen passende waarneming is, kun je een andere week kiezen. Er wordt geen communityfoto verzonnen. Vraag de maker toestemming vóór publicatie. Controleer altijd soort, bronvermelding en toepasselijke licenties.
 
@@ -82,7 +90,27 @@ Bij een nieuwe post schrijft Codex bij een ingeschakelde stem de spreektekst teg
 
 Beluister de stem of afzonderlijke zinnen, pas ze aan en klik op **Render Reel**. Lege velden blijven stil. De muziek wordt tijdelijk zachter en een iets te lange zin wordt versneld. Bij een te lange tekst geeft Studio aan welke zin je moet inkorten. Als de eerste productie daar stopt, kies je **Hervatten** om de zin te verbeteren. De gemonteerde mix is beschikbaar bij **Versies**. Bij nog niet gerenderde wijzigingen kan de montagespeler een eerdere audiomix laten horen.
 
-De lokale spraaksynthese gebruikt [Piper](https://pypi.org/project/piper-tts/) met de stemmodellen [Cori](https://huggingface.co/rhasspy/piper-voices/blob/main/en/en_GB/cori/high/MODEL_CARD), [Pim](https://huggingface.co/rhasspy/piper-voices/blob/main/nl/nl_NL/pim/medium/MODEL_CARD) en [Nathalie](https://huggingface.co/rhasspy/piper-voices/blob/main/nl/nl_BE/nathalie/medium/MODEL_CARD). Na de eerste download blijven de bestanden in `models/piper/`. De zinnen worden per stem en tekst lokaal bewaard in `output/studio/speech/`. Daarvoor zijn geen API-sleutel of tokens nodig. Bij een nieuwe installatie kun je alle drie de modellen vooraf ophalen met `.\.venv\Scripts\python.exe -m instarocket.voice`.
+Klik op de huidige stem om de stemkiezer te openen bij een posttype, een vrije post, een blueprint of de montage. Je kunt tussen Chatterbox, VoxCPM2 en Piper wisselen. VoxCPM2 stelt Oliver voor en Piper stelt Lessac voor, tenzij je al een stem van dat model hebt gekozen. Beluister de stemmen met de afspeelknop. De Nederlandse en Vlaamse stemmen zeggen *Hallo daar, hoe kan ik helpen?* en de Engelse stemmen *Hi there, how can I help?* Klik op een stem en dan op **Toepassen**. Pas daarna verandert je keuze.
+
+**Gemaakt in** geeft de gemeten tijd voor één keer tekst naar spraak omzetten op deze computer. Het laden van het model, het schrijven van bestanden en de MP3-conversie vallen erbuiten. Piper meet de synthese van de audiofragmenten, Chatterbox de aanroep van `generate` en VoxCPM2 de interne tijd voor invoerverwerking, generatie en vocoder. Spreektempo, pauzes, lengte van de audio en systeembelasting beïnvloeden de tijd.
+
+| Model | Stemmen op deze installatie | Lokale bestanden |
+|---|---|---|
+| [Piper](https://pypi.org/project/piper-tts/) | [Cori](https://huggingface.co/rhasspy/piper-voices/blob/main/en/en_GB/cori/high/MODEL_CARD), Lessac, [Pim](https://huggingface.co/rhasspy/piper-voices/blob/main/nl/nl_NL/pim/medium/MODEL_CARD) en [Nathalie](https://huggingface.co/rhasspy/piper-voices/blob/main/nl/nl_BE/nathalie/medium/MODEL_CARD) | `models/piper/`. De opdracht `.\.venv\Scripts\python.exe -m instarocket.voice` haalt ontbrekende Piper-bestanden op. |
+| VoxCPM2 | 8 Engelse en 4 Nederlandse stemprofielen | `models/voxcpm2/` met `bin/llama-tts.exe`, de bijbehorende DLL's, `VoxCPM2-Q8_0.gguf`, `mmproj-VoxCPM2-BF16.gguf` en de referentieopnames in `voices/`. |
+| Chatterbox | Engelse standaardstem | `models/chatterbox/` met `conds.pt`, `tokenizer.json`, `ve.safetensors`, `t3_cfg.safetensors` en `s3gen.safetensors`. De aparte CPU-omgeving laadt het model één keer voor de ontbrekende zinnen van een post. |
+
+Alle stemvoorbeelden staan in `output/studio/voice-demos/`. Studio speelt ze direct af. De gesproken scèneteksten worden per stem en tekst bewaard in `output/studio/speech/`. Lokale spraaksynthese en afspelen gebruiken geen API-sleutel of tokens. Bewaar bij een verhuizing ook de mappen `models/` en `output/` buiten Git.
+
+De Chatterbox-omgeving is afzonderlijk geïnstalleerd voor Windows met Python 3.12. De geteste versies van enkele CPU-pakketten wijken af van de pakketvereisten van Chatterbox. De installatie gebruikt daarom de volledige vastgelegde lijst zonder extra afhankelijkheden. Bij een nieuwe installatie met de lokale modelbestanden kun je de omgeving en ontbrekende voorbeelden als volgt opbouwen.
+
+```powershell
+py -3.12 -m venv .venv-chatterbox
+.\.venv-chatterbox\Scripts\python.exe -m pip install --no-deps -r instarocket\voice\requirements-chatterbox.txt
+.\.venv\Scripts\python.exe -m instarocket.voice --demos
+```
+
+Gebruik `--refresh` in plaats van `--demos` voor een nieuwe opname en tijdmeting. Voeg bijvoorbeeld `--voice en_voxcpm2-sophie` toe om alleen Sophie te meten.
 
 ## Montage en export
 
@@ -177,4 +205,4 @@ py -3.13 -m venv .venv
 
 De unit tests gebruiken geen netwerk of Codex-tegoed. De renderer controleert ieder eindresultaat met FFprobe en laat FFmpeg het hele bestand decoderen. De standaarduitvoer is 1080 × 1920, 30 fps, H.264 en AAC-stereo.
 
-Met Node.js 20.20 of hoger kun je de editor en planner testen via `node --test tests/test_editor.mjs tests/test_planner.mjs`. Voor het gebruik van Studio zelf volstaat de Python-omgeving met de hierboven genoemde programma's.
+Met Node.js 20.20 of hoger kun je de browserinterface testen via `node --test tests/test_editor.mjs tests/test_planner.mjs tests/test_post_menu.mjs tests/test_trash.mjs`. Voor het gebruik van Studio zelf volstaat de Python-omgeving met de hierboven genoemde programma's.

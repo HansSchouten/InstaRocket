@@ -42,6 +42,18 @@
       <button data-action="render" id="render" class="primary">
         <span data-icon="export"></span>Render Reel
       </button>
+      <button
+        id="editorPostMenu"
+        data-action="postMenu"
+        class="flat"
+        title="Postacties"
+        aria-label="Postacties"
+        aria-haspopup="menu"
+        aria-controls="postMenu"
+        aria-expanded="false"
+      >
+        <span data-icon="more"></span>
+      </button>
     </div>
     <div id="homeNav" hidden>
       <button data-action="posts" data-section="posts"><span data-icon="grid"></span>Posts</button>
@@ -53,9 +65,6 @@
         <span data-icon="history"></span>Wachtrij<small id="jobCount" hidden></small>
       </button>
     </div>
-    <button hidden class="primary" data-action="new" id="newPost">
-      <span data-icon="plus"></span>Nieuwe post
-    </button>
   </header>
   <div id="progress" hidden></div>
   <main hidden>
@@ -132,6 +141,25 @@
     </div>
     <section id="panel" hidden></section>
   </main>
+  <div id="postMenu" role="menu" aria-label="Postacties" hidden></div>
   <div id="shade" hidden><section role="dialog" aria-modal="true" id="modal"></section></div>
+  <dialog id="voicePicker" aria-labelledby="voiceTitle"></dialog>
+  <dialog id="trashConfirm" aria-labelledby="trashHeading" aria-describedby="trashDetails">
+    <div class="trashBody">
+      <h2 id="trashHeading">Post verwijderen?</h2>
+      <p id="trashDetails">
+        <strong id="trashTitle"></strong> gaat naar de prullenbak. Je kunt de post daar nog 7 dagen
+        terugzetten. Daarna verwijdert InstaRocket de post, alle versies en de bijbehorende bestanden
+        definitief.
+      </p>
+      <p class="description">Wachtende taken worden geannuleerd. De wachtrijgeschiedenis van deze post verdwijnt direct.</p>
+      <div class="foot">
+        <button data-action="cancelTrash" class="flat" autofocus>Annuleren</button>
+        <button data-action="confirmTrash" class="danger">
+          <span data-icon="remove"></span>Post verwijderen
+        </button>
+      </div>
+    </div>
+  </dialog>
   <div id="toast" role="status" hidden></div>
 </div>

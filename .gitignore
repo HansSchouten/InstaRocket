@@ -1,4 +1,5 @@
 .venv/
+/.venv-chatterbox/
 models/
 output/
 __pycache__/

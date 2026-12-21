@@ -5,13 +5,14 @@ import re
 import uuid
 from collections import Counter, defaultdict
 from copy import deepcopy
-from datetime import datetime
+from datetime import UTC, datetime
 
 from instarocket.rendering.video import FPS, validate_dimensions
 from instarocket.storage import digest, load, save, stamp
+from instarocket.voice.catalog import DEFAULT_PIPER
 from instarocket.voice.synthesis import check_voice
 
-from . import planner
+from . import planner, trash
 from .editor import Studio
 
 STATUSES = ("concept", "ingepland", "geplaatst")
@@ -25,8 +26,12 @@ GROUP_DEFAULTS = {
     "height": 1920,
     "duration": 30,
     "mode": "hybrid",
-    "voice": "nl_NL-pim-medium",
+    "voice": DEFAULT_PIPER,
 }
+
+
+def workspace_path(output):
+    return output / "studio" / "workspace.json"
 
 
 def new_group(key, project_id, name):
@@ -148,7 +153,7 @@ class Workspace:
         self.output = output
         self.ready = set(ready)
         self.plans = set(plans)
-        self.file = output / "studio" / "workspace.json"
+        self.file = workspace_path(output)
         changed = not self.file.exists()
         if not changed:
             raw = self.file.read_bytes()
@@ -240,11 +245,29 @@ class Workspace:
             raise ValueError("Kies een posttype binnen dit project.")
         return key
 
-    def post(self, key, project_id=None):
+    def post(self, key, project_id=None, *, trashed=False):
         if not isinstance(key, str) or key not in self.posts:
             raise ValueError("Post niet gevonden.")
-        self.folder(self.posts[key]["folder"], project_id)
-        return self.posts[key]
+        post = self.posts[key]
+        self.folder(post["folder"], project_id)
+        if bool(post.get("deleted_at")) != trashed:
+            if trashed:
+                raise ValueError("Deze post staat niet meer in de prullenbak.")
+            raise ValueError("Deze post staat in de prullenbak. Herstel de post om door te gaan.")
+        return post
+
+    def set_trashed(self, post, trashed):
+        # Keep the original id registered so discovery never reimports the media directory.
+        if trashed:
+            post["trash_targets"] = trash.media_ids(self.output, post["id"])
+            post["deleted_at"] = datetime.now(UTC).isoformat(timespec="microseconds")
+        else:
+            if trash.expired(post["deleted_at"]):
+                raise ValueError("De hersteltermijn van zeven dagen is verstreken.")
+            post.pop("trash_targets", None)
+            del post["deleted_at"]
+        self.commit()
+        return {"post": post["id"]}
 
     def project_name(self, cmd):
         key = self.project(cmd["target_project"]) if cmd.get("target_project") else uuid.uuid4().hex
@@ -457,8 +480,14 @@ class Workspace:
         project_id = self.default_project if project_id is None else self.project(project_id)
         groups = {k: g for k, g in self.groups.items() if g["project_id"] == project_id}
         posts = []
+        trashed_posts = []
         for key, row in reversed(self.posts.items()):
             if row["folder"] not in groups:
+                continue
+            if row.get("deleted_at"):
+                item = {k: row[k] for k in ("id", "title", "folder", "status", "deleted_at")}
+                item["expires_at"] = trash.expires_at(row["deleted_at"])
+                trashed_posts.append(item)
                 continue
             post = row.copy()
             bp = post.pop("blueprint") or {}
@@ -496,5 +525,6 @@ class Workspace:
             "calendar_exceptions": self._exceptions(project_id),
             "groups": list(groups.values()),
             "posts": posts,
+            "trash": sorted(trashed_posts, key=lambda row: row["deleted_at"], reverse=True),
             "types": types,
         }

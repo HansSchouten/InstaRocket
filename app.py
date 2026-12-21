@@ -5,8 +5,9 @@ from datetime import datetime
 import streamlit as st
 
 from instarocket.storage import ROOT
-from instarocket.studio.dashboard import command, payload, studio_jobs
+from instarocket.studio.dashboard import Jobs, command, payload, studio_jobs
 from instarocket.studio.editor import Studio
+from instarocket.studio.trash import TrashCleanup
 
 st.set_page_config(
     page_title="InstaRocket · Studio",
@@ -24,13 +25,18 @@ header[data-testid="stHeader"],#MainMenu,[data-testid="stToolbar"],footer{displa
 </style>""")
 
 
-@st.cache_resource
+def current_hub(jobs):
+    """Discard old worker classes when Streamlit hot-reloads the dashboard."""
+    return isinstance(jobs, Jobs) and isinstance(getattr(jobs, "cleanup", None), TrashCleanup)
+
+
+@st.cache_resource(validate=current_hub, show_spinner=False)
 def hub():
-    """Share one Studio job runner across Streamlit sessions."""
+    """Share a serial job runner and one trash expiry timer across Studio sessions."""
     return studio_jobs()
 
 
-@st.dialog("Reel bekijken", width="small")
+@st.dialog("Post bekijken", width="small")
 def show_version(name, version):
     studio = Studio(name)
     variants = [*studio.versions(), "original"]
@@ -63,8 +69,6 @@ def show_version(name, version):
             hub(),
         )
         st.rerun()
-    if studio.format == "photo-of-the-week":
-        st.caption("Vraag de fotograaf toestemming voor plaatsing op Instagram.")
     st.video(str(folder / "reel.mp4"), format="video/mp4")
     col1, col2 = st.columns(2)
     with col1:
@@ -98,6 +102,10 @@ def show_version(name, version):
             )
     with st.expander("Caption, hashtags en credits"):
         st.code((folder / "post.txt").read_text(encoding="utf-8"), language=None, wrap_lines=True)
+    if st.button("Post verwijderen…", icon=":material/delete:", type="tertiary"):
+        # Hand off to the same confirmation and save flow as the editor and post cards.
+        st.session_state.response = {"action": "request_trash", "post": name}
+        st.rerun()
 
 
 def receive():
@@ -137,10 +145,12 @@ editor = st.components.v2.component(
     "instarocket.editor",
     html=(ui / "editor.html").read_text(encoding="utf-8"),
     css="\n".join(
-        (ui / f).read_text(encoding="utf-8") for f in ("studio.css", "workspace.css", "planner.css")
+        (ui / f).read_text(encoding="utf-8")
+        for f in ("studio.css", "workspace.css", "voice-picker.css", "planner.css", "post-menu.css")
     ),
     js="\n".join(
-        (ui / f).read_text(encoding="utf-8") for f in ("planner.js", "workspace.js", "editor.js")
+        (ui / f).read_text(encoding="utf-8")
+        for f in ("planner.js", "post-menu.js", "voice-picker.js", "workspace.js", "editor.js")
     ),
 )
 reply = st.session_state.pop("response", {})

@@ -1,9 +1,11 @@
 """FaunaMap post types, default outlines and editable text placement."""
 
+from instarocket.voice.catalog import DEFAULT_PIPER
+
 COUNTRY = "country-spotlight"
 QUIZ = "guess-bird-reel"
 PHOTO = "photo-of-the-week"
-VOICE = "en_GB-cori-high"
+VOICE = DEFAULT_PIPER
 
 SERIES = {
     COUNTRY: (

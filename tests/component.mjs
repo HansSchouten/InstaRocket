@@ -2,7 +2,7 @@
 import { readFileSync } from "node:fs";
 
 // Streamlit serves the component scripts as a single ES module.
-const bundle = ["planner.js", "workspace.js", "editor.js"]
+const bundle = ["planner.js", "post-menu.js", "voice-picker.js", "workspace.js", "editor.js"]
   .map((file) => readFileSync(new URL("../ui/" + file, import.meta.url), "utf8"))
   .join("\n");
 const { default: mount } = await import(
@@ -21,7 +21,19 @@ export function fixture(t, initial = {}) {
         style: {},
         hidden: true,
         value: "",
-        setAttribute() {},
+        dataset: {},
+        setAttribute(name, value) {
+          if (name === "data-key") this.dataset.key = value;
+        },
+        insertAdjacentHTML(_, text) {
+          this.innerHTML = text;
+        },
+        showModal() {
+          this.open = true;
+        },
+        close() {
+          this.open = false;
+        },
         focus() {},
         classList: { toggle() {} },
         getContext: () => ({ fillRect() {}, clearRect() {} }),

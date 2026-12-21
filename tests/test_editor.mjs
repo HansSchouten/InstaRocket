@@ -89,6 +89,53 @@ test("the brand waits for the current edit to save and stays in the editor on er
   assert.equal(a.get("#editing").hidden, true);
 });
 
+test("a blueprint card has one edit action and a separate create action", (t) => {
+  const a = fixture(t, { project: "", draft: null });
+  a.action("types");
+  const cards = a.get("#home").innerHTML;
+  assert.match(cards, /class="postcard blueprintCard"/);
+  assert.equal(cards.match(/data-action="editType"/g)?.length, 1);
+  assert.match(cards, /data-action="useType" data-key="bird"/);
+  a.action("editType", "bird");
+  assert.match(a.get("#modal").innerHTML, /Blueprint bewerken/);
+  assert.match(a.get("#modal").innerHTML, /value="Vogelen"/);
+  assert.deepEqual(a.sent, []);
+});
+
+test("saving a blueprint preserves the selected sidebar filter, including all blueprints", (t) => {
+  for (const filter of ["", "birds"]) {
+    const a = fixture(t, { project: "", draft: null });
+    a.action("types");
+    if (filter) a.action("group", filter);
+    a.action("editType", "bird");
+    a.get("#typeName").value = "Nieuwe titel";
+    a.action("saveType");
+    const request = a.sent[0];
+    assert.equal(request.folder, "birds");
+    const renamed = { ...a.data.workspace.types[0], name: request.name };
+    a.update({
+      workspace: { ...a.data.workspace, types: [renamed] },
+      reply: { id: request.id, action: "blueprint", folder: "birds", type_id: "bird" },
+    });
+    const home = a.get("#home").innerHTML;
+    assert.ok(home.includes(`class="group sel" data-action="group" data-key="${filter}"`));
+    assert.match(home, /<h2>Nieuwe titel<\/h2>/);
+    assert.equal(a.get("#shade").hidden, true);
+  }
+});
+
+test("blueprint help lives in a popover and the queue has no explanatory row", (t) => {
+  const a = fixture(t, { project: "", draft: null });
+  a.action("types");
+  const html = a.get("#home").innerHTML;
+  assert.match(html, /<h1>Blueprints<button [^>]*popovertarget="blueprintHelp"/);
+  assert.match(html, /id="blueprintHelp" popover>Kies een vaste opbouw/);
+  assert.doesNotMatch(html, /class="intro"/);
+  a.action("jobs");
+  assert.match(a.get("#jobView").innerHTML, /<h1>Wachtrij<\/h1>/);
+  assert.doesNotMatch(a.get("#jobView").innerHTML, /verwerkt één opdracht/);
+});
+
 test("the project overview saves an idea with its type without starting AI", (t) => {
   const a = fixture(t, { project: "", draft: null });
   assert.match(a.get("#home").innerHTML, /Japan/);
@@ -246,6 +293,24 @@ test("switching apps clears the old posttype, posts and blueprint selection even
   a.action("saveGroup");
   assert.equal(a.sent.at(-1).project_id, "faunamap");
   assert.equal(a.sent.at(-1).action, "group_name");
+});
+
+test("post type navigation and editing leave weekdays to the planner", (t) => {
+  const a = fixture(t, { project: "", draft: null });
+  for (const section of ["posts", "types", "jobs"]) {
+    a.action(section);
+    if (section === "jobs") a.update({ reply: { action: "refresh", id: a.sent.at(-1).id } });
+    const sidebar = a.get("#home").innerHTML.split("</aside>")[0];
+    assert.match(sidebar, /<span>Vogelreizen<\/span><small>\d+<\/small>/);
+    assert.doesNotMatch(sidebar, /di · do/);
+  }
+  a.action("posts");
+  a.action("editGroup", "birds");
+  assert.doesNotMatch(a.get("#modal").innerHTML, /weekdagen|dayPick|weekday/i);
+  a.get("#groupName").value = "Vogels";
+  a.action("saveGroup");
+  assert.equal(a.sent.at(-1).action, "group_name");
+  assert.ok(!Object.hasOwn(a.sent.at(-1), "days"));
 });
 
 test("weekdays support multiple types without starting a production", (t) => {

@@ -1,0 +1,63 @@
+#ir #postMenu {
+  position: absolute;
+  z-index: 16;
+  width: 230px;
+  padding: 6px;
+  border-radius: 14px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  background: var(--raised);
+  box-shadow:
+    0 12px 36px #0007,
+    0 3px 8px #0003,
+    inset 0 0 0 1px #ffffff0f;
+}
+#postMenu .postMenuTitle {
+  color: var(--dim);
+  padding: 6px 11px 8px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  font-weight: 550;
+}
+#ir #postMenu button {
+  width: 100%;
+  min-height: 38px;
+  justify-content: flex-start;
+  padding: 7px 10px;
+  gap: 11px;
+  font-size: 14px;
+  font-weight: 500;
+  white-space: normal;
+  text-align: left;
+  color: #e2e3eb;
+}
+#ir #postMenu button:is(:hover, :focus-visible):enabled {
+  background: #ffffff16;
+  color: white;
+}
+#postMenu hr {
+  border: 0;
+  height: 1px;
+  background: #ffffff14;
+  margin: 5px 10px;
+}
+#ir #postMenu [data-action="askTrash"] {
+  color: #ff969e;
+}
+#ir #postMenu [data-action="askTrash"]:is(:hover, :focus-visible):enabled {
+  background: #e86b711f;
+  color: #ffadb3;
+}
+#postMenuBusy {
+  color: var(--dim);
+  display: block;
+  padding: 0 11px 7px;
+  font-size: 12px;
+}
+@media (prefers-reduced-motion: no-preference) {
+  #postMenu {
+    animation: studioEnter 90ms ease-out;
+  }
+}

@@ -317,7 +317,7 @@ class WorkspaceTests(unittest.TestCase):
             "height": 1920,
             "duration": 30,
             "mode": "hybrid",
-            "voice": "nl_NL-pim-medium",
+            "voice": "en_US-lessac-medium",
         }
         self.assertEqual(ws.overview()["groups"][0]["defaults"], expected)
         key = ws.idea({"folder": "first", "project_id": TRAVEL, "prompt": "Kraanvogels"})["post"]

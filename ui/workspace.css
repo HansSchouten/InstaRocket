@@ -7,6 +7,15 @@
 #ir.atHome header {
   padding: 0 2.3vw;
 }
+@media (width > 730px) {
+  #ir.atHome header {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) max-content minmax(0, 1fr);
+  }
+  #homeNav {
+    grid-column: 2;
+  }
+}
 #ir.atHome .brand {
   gap: 8px;
 }
@@ -103,6 +112,12 @@
   gap: 8px;
   justify-content: space-between;
 }
+.postPageActions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+}
 #ir #home h1 {
   font-size: clamp(25px, 2.4vw, 36px);
   display: flex;
@@ -114,9 +129,35 @@
 #ir #home h1 button {
   color: var(--faint);
 }
-#ir #home .intro {
-  color: var(--dim);
-  margin-top: 10px;
+#ir #home h1 .blueprintInfo {
+  width: 28px;
+  min-height: 28px;
+  padding: 0;
+  border-radius: 50%;
+  anchor-name: --blueprint-info;
+}
+#ir #home h1 .blueprintInfo:is(:hover, :focus-visible),
+#ir #home:has(#blueprintHelp:popover-open) .blueprintInfo {
+  color: var(--peach);
+  background: #ff765c14;
+}
+#ir #blueprintHelp {
+  width: min(292px, 100vw - 24px);
+  padding: 12px 15px;
+  border: 1px solid #41424b;
+  border-radius: 10px;
+  background: var(--raised);
+  box-shadow: 0 10px 24px #0005;
+  color: var(--ink);
+}
+@supports (top: anchor(bottom)) {
+  #ir #blueprintHelp {
+    position-anchor: --blueprint-info;
+    inset: auto;
+    margin: 0;
+    top: calc(anchor(bottom) + 7px);
+    left: clamp(12px, anchor(center) - 146px, 100vw - 304px);
+  }
 }
 .filters {
   display: flex;
@@ -168,6 +209,21 @@
 }
 .postcard:hover {
   border-color: #51515f;
+}
+.blueprintCard {
+  position: relative;
+  isolation: isolate;
+}
+/* Extend the edit button across the card, keeping the create action independent. */
+.blueprintCard [data-action="editType"]::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+}
+.blueprintCard [data-action="useType"] {
+  position: relative;
+  z-index: 2;
 }
 #ir .addPost {
   border: 1px dashed #3c3e48;
@@ -446,6 +502,104 @@
 }
 #ir #modal .shot[readonly] {
   opacity: 0.64;
+}
+#ir #editorPostMenu {
+  min-width: 32px;
+  padding: 0;
+  min-height: 36px;
+}
+#ir:not(.atHome) #editorPostMenu svg,
+#ir .actionsLine [data-action="postMenu"] svg {
+  display: inline-block;
+  width: 20px;
+  height: 20px;
+}
+#ir .removePost {
+  margin-right: auto;
+  color: #ff969e;
+}
+#ir .removePost:hover {
+  background: #e86b711f;
+  color: #ffadb3;
+}
+#ir #trashConfirm {
+  color: var(--ink);
+  background: #1b1c22;
+  box-shadow: 0 30px 100px #0009;
+  border: 1px solid #41424b;
+  border-radius: 16px;
+  width: min(440px, 94vw);
+  margin: auto;
+  padding: 0;
+}
+#trashConfirm::backdrop {
+  background: #040609aa;
+  backdrop-filter: blur(7px);
+}
+.trashBody {
+  padding: 24px;
+}
+#ir .trashBody h2 {
+  font-size: 19px;
+}
+#ir #trashDetails {
+  margin: 14px 0 10px;
+  overflow-wrap: anywhere;
+  color: #c5c6cf;
+  line-height: 1.6;
+}
+#trashTitle {
+  color: var(--ink);
+}
+#trashConfirm .foot {
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  padding-top: 5px;
+}
+#ir button.danger {
+  background: #ff848b;
+  color: #210b10;
+  min-height: 38px;
+  font-weight: 650;
+}
+#ir button.danger:hover {
+  background: #ff989e;
+}
+#ir #toast .link {
+  margin-left: 12px;
+  padding: 0;
+  min-height: 20px;
+  color: #ffa58f;
+}
+.trashRow {
+  border-top: 1px solid var(--line);
+  padding: 14px 0;
+  display: flex;
+  gap: 12px;
+  align-items: center;
+}
+.trashRow > div {
+  flex: 1;
+  overflow-wrap: anywhere;
+}
+.trashRow small {
+  display: block;
+  margin-top: 3px;
+  color: var(--dim);
+}
+#ir .trashRow .secondary {
+  font-size: 13px;
+}
+@media (max-width: 480px) {
+  .trashRow {
+    flex-wrap: wrap;
+  }
+  .trashRow > div {
+    min-width: 70%;
+  }
+  #ir .trashRow .secondary {
+    margin-left: 18px;
+  }
 }
 @media (max-width: 1110px) {
   #ir nav button {
@@ -766,12 +920,6 @@
 #ir .group {
   padding: 11px 12px;
 }
-#ir .group span small {
-  display: block;
-  margin-top: 3px;
-  text-transform: lowercase;
-  font-size: 11px;
-}
 #ir .dot {
   width: 9px;
   height: 9px;
@@ -793,41 +941,6 @@
   border-radius: 8px;
   overflow-wrap: anywhere;
   margin: 0;
-}
-#ir .dayPick {
-  display: flex;
-  gap: 5px;
-}
-#ir .dayPick label {
-  flex: 1;
-  cursor: pointer;
-  position: relative;
-  margin: 0;
-}
-#ir .dayPick input {
-  opacity: 0;
-  position: absolute;
-  inset: 0;
-  cursor: pointer;
-  width: 100%;
-  height: 100%;
-  margin: 0;
-}
-#ir .dayPick span {
-  display: block;
-  text-align: center;
-  padding: 9px 0;
-  border-radius: 7px;
-  background: var(--raised);
-  border: 1px solid #434450;
-}
-#ir .dayPick input:checked + span {
-  background: #ff79531a;
-  color: var(--peach);
-  border-color: #ff815b80;
-}
-#ir .dayPick input:focus-visible + span {
-  outline: 1px solid white;
 }
 #ir #moveNotice {
   color: var(--peach);
@@ -957,9 +1070,6 @@
 @media (max-width: 730px) {
   #ir.atHome .brand {
     flex: 1;
-  }
-  #ir .group span small {
-    display: none;
   }
   #ir #newPost {
     font-size: 13px;

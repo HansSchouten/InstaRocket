@@ -9,7 +9,7 @@ from instarocket.faunamap.formats import TEXT_POSITIONS
 from instarocket.generation import codex
 from instarocket.rendering.video import FPS
 from instarocket.storage import digest, load, save, stamp
-from instarocket.voice.synthesis import VOICES
+from instarocket.voice.catalog import DEFAULT_PIPER, VOICES
 
 from .editor import MAX_PROMPT, validate
 
@@ -224,7 +224,7 @@ def _proposal(studio, original, library, answer):
         and any(k == "narration" and rows[i - 1].get("narration", "").strip() for i, k in seen)
     ):
         draft["voice"] = (
-            "en_GB-cori-high" if studio.format in TEXT_POSITIONS else "nl_NL-pim-medium"
+            DEFAULT_PIPER if studio.format in TEXT_POSITIONS else "nl_NL-pim-medium"
         )
     _balance(rows, timings, studio.duration)
     validate(draft, library, len(studio.board["scenes"]), studio.duration)

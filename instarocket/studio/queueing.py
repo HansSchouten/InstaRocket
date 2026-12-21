@@ -48,7 +48,7 @@ class Jobs:
     successor fail the interrupted task and pick up the remaining queued work.
     """
 
-    def __init__(self, path=None, runner=None):
+    def __init__(self, path=None, runner=None, *, live_posts=None):
         self.runner = runner
         self.path = Path(path).resolve() if path is not None else None
         if self.path is None:
@@ -65,6 +65,8 @@ class Jobs:
         with self.lock:
             with self._db() as db:
                 db.executescript(_SCHEMA)
+            if live_posts is not None:
+                self.prune_posts(live_posts)
             if self.runner and self.busy():
                 self._wake()
 
@@ -136,6 +138,32 @@ class Jobs:
             values.append(project_id)
         with self._db() as db:
             return db.execute(sql + " LIMIT 1", values).fetchone() is not None
+
+    def prune_posts(self, live_posts):
+        """Remove orphaned jobs across all projects before resuming the queue."""
+        with self._db() as db:
+            removed = db.execute(
+                """DELETE FROM jobs WHERE project IS NOT NULL AND project != ''
+                   AND state != 'running' AND project NOT IN (SELECT value FROM json_each(?))
+                   RETURNING id""",
+                (json.dumps(list(live_posts)),),
+            ).fetchall()
+            for row in removed:
+                self._gate.handlers.pop(row["id"], None)
+            return len(removed)
+
+    @contextmanager
+    def removing_post(self, post):
+        """Keep pending work from starting while the workspace saves the deletion."""
+        with self._db() as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            rows = db.execute("SELECT id, state FROM jobs WHERE project=?", (post,)).fetchall()
+            if any(row["state"] == "running" for row in rows):
+                raise ValueError("Wacht tot de lopende taak voor deze post klaar is.")
+            db.execute("DELETE FROM jobs WHERE project=?", (post,))
+            yield
+        for row in rows:
+            self._gate.handlers.pop(row["id"], None)
 
     def launch(self, cmd, work=None):
         job_id = cmd["id"]
@@ -234,17 +262,12 @@ class Jobs:
                 """,
                     completed,
                 )
-            entry = db.execute(
-                "SELECT id, command FROM jobs WHERE state='pending' ORDER BY seq LIMIT 1"
+            return db.execute(
+                """UPDATE jobs SET state='running', message='Starten…', started=?
+                   WHERE seq=(SELECT seq FROM jobs WHERE state='pending' ORDER BY seq LIMIT 1)
+                   RETURNING id, command""",
+                (time.time(),),
             ).fetchone()
-            if entry:
-                db.execute(
-                    """
-                    UPDATE jobs SET state='running', message='Starten…', started=? WHERE id=?
-                """,
-                    (time.time(), entry["id"]),
-                )
-            return entry
 
     def _execute(self, job_id, command, handler):
         def progress(message):

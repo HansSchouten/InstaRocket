@@ -9,6 +9,7 @@ import sys
 from instarocket.diagnostics.log import Journal
 from instarocket.faunamap.series import install_series
 from instarocket.storage import OUTPUT, ROOT, digest, load, save
+from instarocket.voice.demos import voice_options
 from instarocket.voice.synthesis import script, speak
 
 from .editor import (
@@ -18,13 +19,18 @@ from .editor import (
     soundtrack,
 )
 from .queueing import Jobs as SerialJobs
-from .workspace import Workspace, draft_info
+from .trash import TrashCleanup
+from .workspace import Workspace, draft_info, workspace_path
 
 
 def studio_jobs():
-    jobs = Jobs(OUTPUT / "studio")
+    space = Workspace(OUTPUT, production_names(), plans())
+    live_posts = [key for key, post in space.posts.items() if not post.get("deleted_at")]
+    jobs = Jobs(OUTPUT / "studio", live_posts=live_posts)
     with jobs.lock:
-        install_series(Workspace(OUTPUT, production_names(), plans()))
+        install_series(space)
+        jobs.cleanup = TrashCleanup(workspace_path(OUTPUT), jobs)
+        jobs.cleanup.run()
     return jobs
 
 
@@ -195,8 +201,9 @@ def run_job(cmd, progress):
 
 
 class Jobs(SerialJobs):
-    def __init__(self, path=None):
-        super().__init__(path=path, runner=run_job)
+    def __init__(self, path=None, *, live_posts=None):
+        super().__init__(path=path, runner=run_job, live_posts=live_posts)
+        self.cleanup = None
 
 
 def command(cmd, jobs):
@@ -209,7 +216,21 @@ def command(cmd, jobs):
             "wav": "data:audio/wav;base64," + base64.b64encode(wav.read_bytes()).decode("ascii")
         }
     with jobs.lock:
+        if jobs.cleanup:
+            jobs.cleanup.check_due()
         space = Workspace(OUTPUT, production_names(), plans())
+        if action in ("trash_post", "restore_post"):
+            project_id = space.project(cmd.get("project_id"))
+            restore = action == "restore_post"
+            post = space.post(cmd.get("post"), project_id, trashed=restore)
+            if restore:
+                result = space.set_trashed(post, False)
+            else:
+                with jobs.removing_post(post["id"]):
+                    result = space.set_trashed(post, True)
+            if jobs.cleanup:
+                jobs.cleanup.schedule(space.posts)
+            return result
         pid = space.project(cmd.get("project_id", space.default_project))
         cmd = {**cmd, "project_id": pid}
         if action == "home":
@@ -373,6 +394,8 @@ def payload(
     active, jobs, *, poll=False, project_id=None, global_queue=False, job_id=None, previous=None
 ):
     with jobs.lock:
+        if jobs.cleanup:
+            jobs.cleanup.check_due()
         if poll and project_id is None and not job_id and previous is None:
             status = jobs.status
             if status.get("running") and not status.get("project_id"):
@@ -385,11 +408,14 @@ def payload(
         if status.get("project_id") != project_id or status.get("project") != active:
             status = {}
         running = [r for r in rows if r["state"] in ("pending", "running")]
+        # A different tab can trash or restore a post without changing the queue.
+        file = workspace_path(OUTPUT)
         tick = [
             len(rows),
             len(running),
             rows[0]["id"] if rows else None,
             next((r["id"] for r in running if r["state"] == "running"), None),
+            file.stat().st_mtime_ns if file.exists() else None,
         ]
         info = {
             "job": status,
@@ -404,6 +430,8 @@ def payload(
         space = Workspace(OUTPUT, names, pending)
         overview = space.overview(project_id)
         allowed = {post["id"] for post in overview["posts"]}
+        if active and active not in allowed:
+            info["job"] = {}
         names = [name for name in names if name in allowed]
         busy_posts = {r["project"] for r in running}
         pending = [name for name in pending if name in allowed and name not in busy_posts]
@@ -438,6 +466,7 @@ def payload(
     data = {
         "projects": names,
         "project": selected,
+        "voices": voice_options(),
         **info,
         "plans": [plan_details(OUTPUT / name) for name in pending],
         "workspace": overview,

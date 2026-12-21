@@ -191,7 +191,7 @@ function createPlanner({
             "Nieuwe post · " + group.name,
           );
         const info = [group?.name, postTime(post), statuses[post.status]].filter(Boolean).join(" · ");
-        return `<div class="calDetailItem">${dot(post.folder)}
+        return `<div class="calDetailItem" data-post="${esc(post.id)}">${dot(post.folder)}
         ${button("enter", post.id, `<span>${esc(post.title)}<small>${esc(info)}</small></span>`, "calTitle")}
         ${button("meta", post.id, icon("sliders"), "flat", "Postinstellingen · " + post.title)}
       </div>`;
