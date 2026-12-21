@@ -286,8 +286,13 @@ test("switching apps clears the old posttype, posts and blueprint selection even
   const workspace = { ...a.data.workspace, project_id: "faunamap", groups: [], posts: [], types: [] };
   a.update({ workspace, reply: { action: "switch_project", id: request.id, project_id: "faunamap" } });
   assert.match(a.get("#home").innerHTML, /Je eerste posttype voor FaunaMap/);
+  assert.doesNotMatch(a.get("#home").innerHTML, /data-action="new"/);
+  a.action("types");
+  assert.match(a.get("#home").innerHTML, /<h1>Blueprints<button [^>]*popovertarget="blueprintHelp"/);
+  assert.match(a.get("#home").innerHTML, /Je eerste posttype voor FaunaMap/);
+  a.action("posts");
   assert.doesNotMatch(a.get("#home").innerHTML, /Japan|Vogelen|Vogelreizen/);
-  a.action("new");
+  a.action("addGroup");
   assert.match(a.get("#modal").innerHTML, /Nieuw posttype/);
   a.get("#groupName").value = "Veldgids";
   a.action("saveGroup");

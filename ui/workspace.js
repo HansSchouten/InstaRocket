@@ -407,27 +407,27 @@ function createWorkspace({
       ? `<button class="blueprintInfo" popovertarget="blueprintHelp" aria-label="Uitleg over blueprints">${icon("info")}</button>`
       : "";
     const actions = blue
-      ? btn("selectSource", "Blueprint maken", "plus", "secondary")
+      ? groups.length ? btn("selectSource", "Blueprint maken", "plus", "secondary") : ""
       : `<div class="postPageActions">
           ${discarded().length ? btn("trash", "Prullenbak · " + discarded().length, "remove", "flat") : ""}
-          <button class="primary" data-action="new" id="newPost">${icon("plus")}Nieuwe post</button>
+          ${inFolder.length ? `<button class="primary" data-action="new" id="newPost">${icon("plus")}Nieuwe post</button>` : ""}
         </div>`;
-    const titleRow = `<div class="cardline"><h1>${heading}${help}${folder ? button("editGroup", folder, icon("sliders"), "flat", "Posttype bewerken") : ""}</h1>${actions}</div>`;
+    const titleRow = `<div class="cardline"><h1>${heading}${help}${folder ? button("editGroup", folder, icon("sliders"), "flat", "Posttype bewerken") : ""}</h1>${actions}</div>
+      ${blue ? `<div id="blueprintHelp" popover>Kies een vaste opbouw, timing en stijl voor een nieuw onderwerp.</div>` : ""}`;
     const content =
-      () => `${titleRow}
-      ${blue ? `<div id="blueprintHelp" popover>Kies een vaste opbouw, timing en stijl voor een nieuw onderwerp.</div>` : `<div class="filters">${filters}</div>`}
+      () => `${!blue && inFolder.length ? `<div class="filters">${filters}</div>` : ""}
       <div class="postgrid">${blue ? blueprints.map(typeCard).join("") : visible.map(card).join("")}
-      ${!blue && !filter && !inFolder.length ? button("new", "", `<b>${icon("plus")}</b>Nieuwe post<small>Begin met een prompt of een blueprint</small>`, "addPost") : ""}</div>
+      ${!blue && !inFolder.length ? button("new", "", `<b>${icon("plus")}</b>Nieuwe post<small>Begin met een prompt of een blueprint</small>`, "addPost") : ""}</div>
       ${blue && !blueprints.length ? `<div class="noitems">${icon("layers")}<h2>Nog geen blueprints</h2><p>Kies een gemonteerde post en bewaar de opbouw, timing en stijl.</p>${btn("selectSource", "Kies een montage", "film", "secondary")}</div>` : ""}
-      ${!blue && filter && !visible.length ? `<div class="noitems">Geen posts met deze status. ${btn("clear", "Alle posts tonen", "right", "link")}</div>` : ""}`;
+      ${!blue && filter && inFolder.length && !visible.length ? `<div class="noitems">Geen posts met deze status. ${btn("clear", "Alle posts tonen", "right", "link")}</div>` : ""}`;
     const empty = () =>
-      `${blue ? "" : titleRow}<div class="noitems firstGroup">${icon("layers")}<h2>Je eerste posttype voor ${esc(space().projects[space().project_id])}</h2><p>Groepeer je posts per onderwerp of rubriek.</p>${btn("addGroup", "Nieuw posttype", "plus", "primary")}</div>`;
+      `<div class="noitems firstGroup">${icon("layers")}<h2>Je eerste posttype voor ${esc(space().projects[space().project_id])}</h2><p>Groepeer je posts per onderwerp of rubriek.</p>${btn("addGroup", "Nieuw posttype", "plus", "primary")}</div>`;
     $("#home").innerHTML = `<aside id="groups">
       <div class="projectLabel">Posttypes</div>
       <div class="folderList">${groupButton("", blue ? "Alle blueprints" : "Alle posts")}${groups.map((g) => groupButton(g.id, g.name)).join("")}</div>
       ${btn("addGroup", "Nieuw posttype", "plus", "flat addProject")}
     </aside>
-    <div id="collection"><div class="collectionBody">${queueMode ? '<div id="jobView"></div>' : groups.length ? content() : empty()}</div></div>`;
+    <div id="collection"><div class="collectionBody">${queueMode ? '<div id="jobView"></div>' : titleRow + (groups.length ? content() : empty())}</div></div>`;
     refreshQueue();
   }
   function refreshHome() {
@@ -493,7 +493,8 @@ function createWorkspace({
     const choices = typeOptions(key);
     popup(
       key ? "Posttype bewerken" : "Nieuw posttype",
-      input("groupName", "Naam van dit posttype", group?.name || "", 80, "Bijvoorbeeld Vogelreizen") +
+      (startIdea ? '<p class="description">Maak eerst een posttype aan. Daarna kun je je eerste post maken.</p>' : "") +
+        input("groupName", "Naam van dit posttype", group?.name || "", 80, "Bijvoorbeeld Vogelreizen") +
         (Object.keys(choices).length
           ? select(
               "defaultType",

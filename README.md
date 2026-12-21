@@ -8,7 +8,7 @@ Dubbelklik op **Start InstaRocket.bat** en laat het venster open. De lokale [Str
 
 ## Projecten en posttypes
 
-Klik op het raketje of **InstaRocket** om terug te gaan naar **Alle posts** van het standaardproject, net als na F5. Studio slaat openstaande montagewijzigingen eerst op.
+Na F5 opent **Alle posts** van het laatst gekozen project in deze browser. Klik op het raketje of **InstaRocket** om terug te gaan naar **Alle posts** van het standaardproject. Studio slaat openstaande montagewijzigingen eerst op.
 
 Klik linksboven op de projectnaam om te wisselen tussen **FalcoTravel**, **FaunaMap** en **LandRivals**. In hetzelfde menu vind je **Project hernoemen** en **Nieuw project**. Elk project heeft een eigen lijst met posttypes, posts en blueprints.
 

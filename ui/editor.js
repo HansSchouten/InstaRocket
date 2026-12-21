@@ -1,5 +1,23 @@
 // The interactive editor runs inside a Streamlit v2 component's shadow root.
 // Local actions never call the backend model. Only explicit commands cross the bridge.
+const projectKey = "instarocket.projectId";
+
+function savedProject() {
+  try {
+    return globalThis.localStorage?.getItem(projectKey);
+  } catch {
+    return null;
+  }
+}
+
+function rememberProject(id) {
+  try {
+    globalThis.localStorage?.setItem(projectKey, id);
+  } catch {
+    // The dashboard also works when the browser blocks storage.
+  }
+}
+
 export default function mount({ parentElement, data, setTriggerValue }) {
   const root = parentElement.querySelector("#ir");
   if (root.studio) {
@@ -9,6 +27,20 @@ export default function mount({ parentElement, data, setTriggerValue }) {
   if (data.delta) {
     setTriggerValue("event", { id: crypto.randomUUID(), action: "refresh" });
     return;
+  }
+  // Resolve the saved project before displaying any cards from the default project.
+  if (data.workspace && !data.project && (!data.reply?.id || data.reply.action === "refresh")) {
+    const saved = savedProject();
+    const { projects, project_id } = data.workspace;
+    if (saved && saved !== project_id && Object.hasOwn(projects, saved)) {
+      setTriggerValue("event", {
+        id: crypto.randomUUID(),
+        action: "switch_project",
+        project_id,
+        target_project: saved,
+      });
+      return;
+    }
   }
   const $ = (s) => root.querySelector(s),
     $$ = (s) => [...root.querySelectorAll(s)];
@@ -843,6 +875,9 @@ export default function mount({ parentElement, data, setTriggerValue }) {
         (data.reply?.action === "home" ||
           cfg.project !== data.project ||
           cfg.workspace?.project_id !== data.workspace?.project_id);
+    if (data.workspace && (first || cfg.workspace?.project_id !== data.workspace.project_id)) {
+      rememberProject(data.workspace.project_id);
+    }
     cfg = data.delta ? { ...cfg, ...data } : data;
     if (switched) {
       ownJob = null;
