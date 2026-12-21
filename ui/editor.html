@@ -1,0 +1,133 @@
+<div id="ir">
+  <header>
+    <div class="brand">
+      <button
+        class="brandHome"
+        data-action="home"
+        aria-label="InstaRocket · Naar beginscherm"
+        title="Naar beginscherm"
+      >
+        <svg class="logo" viewBox="0 0 36 36" fill="none" aria-hidden="true">
+          <rect width="36" height="36" rx="11" fill="#ff684e" />
+          <g transform="rotate(42 18 18)" fill="white">
+            <path
+              fill-rule="evenodd"
+              d="M18 3Q10 10 13.35 24H22.65Q26 10 18 3M18 11A2.55 2.55 0 1 1 17.99 11Z"
+            />
+            <path d="M11 16Q7 19 8 26L12 23M25 16Q29 19 28 26L24 23M15 26L18 33L21 26Z" />
+          </g>
+        </svg>
+        <b>InstaRocket</b>
+      </button>
+      <div id="projectBar" hidden></div>
+      <i></i><button id="projects" data-action="projects"></button>
+    </div>
+    <nav>
+      <button data-action="editor" class="active"><span data-icon="cut"></span>Montage</button>
+      <button data-action="speech"><span data-icon="mic"></span>Voice-over</button>
+      <button data-action="post"><span data-icon="send"></span>Publicatie</button>
+      <button data-action="usage"><span data-icon="chart"></span>Verbruik</button>
+    </nav>
+    <div class="tools">
+      <button
+        data-action="revisePost"
+        class="aiBtn"
+        title="Wijzig met prompt"
+        aria-label="Wijzig met prompt"
+      >
+        <span data-icon="ai"></span><span>Prompt</span>
+      </button>
+      <button data-action="capture" class="secondary"><span data-icon="layers"></span>Blueprint</button>
+      <button data-action="render" id="render" class="primary">
+        <span data-icon="export"></span>Render Reel
+      </button>
+    </div>
+    <div id="homeNav" hidden>
+      <button data-action="posts" data-section="posts"><span data-icon="grid"></span>Posts</button>
+      <button data-action="types" data-section="types"><span data-icon="layers"></span>Blueprints</button>
+      <button data-action="jobs" data-section="jobs">
+        <span data-icon="history"></span>Wachtrij<small id="jobCount" hidden></small>
+      </button>
+    </div>
+    <button hidden class="primary" data-action="new" id="newPost">
+      <span data-icon="plus"></span>Nieuwe post
+    </button>
+  </header>
+  <div id="progress" hidden></div>
+  <main>
+    <section id="home" hidden></section>
+    <div id="editing">
+      <aside class="left">
+        <div class="heading">
+          <h2>Scènes <span id="count"></span></h2>
+          <button
+            class="flat"
+            data-action="restore"
+            title="Origineel herstellen"
+            aria-label="Origineel herstellen"
+          >
+            <span data-icon="reset"></span>
+          </button>
+        </div>
+        <div id="rows"></div>
+      </aside>
+      <div class="stage">
+        <div class="stage-head">
+          <span class="format"><span data-icon="phone"></span><span id="format"></span></span
+          ><span id="saved"></span>
+        </div>
+        <div class="screen">
+          <canvas id="canvas" width="1080" height="1920" role="img" aria-label="Scènevoorbeeld"></canvas>
+        </div>
+        <div class="transport">
+          <button data-action="mute" class="flat" id="audio" aria-label="Geluid aan of uit"></button>
+          <div class="buttons">
+            <button data-action="prev" class="flat" aria-label="Vorige scène">
+              <span data-icon="prev"></span>
+            </button>
+            <button data-action="play" id="play" aria-label="Afspelen of pauzeren"></button>
+            <button data-action="next" class="flat" aria-label="Volgende scène">
+              <span data-icon="next"></span>
+            </button>
+          </div>
+          <div class="time">
+            <span id="now">00:00</span><span class="divider">/</span><span id="end"></span>
+          </div>
+          <button data-action="full" class="flat" aria-label="Groter voorbeeld" title="Groter voorbeeld">
+            <span data-icon="expand"></span>
+          </button>
+        </div>
+      </div>
+      <aside class="right"><div id="settings"></div></aside>
+      <section id="timeline">
+        <div class="timehead">
+          <h2><span data-icon="timeline"></span>Tijdlijn</h2>
+          <span id="length"></span>
+          <div class="filler"></div>
+          <button data-action="undo" class="flat" aria-label="Ongedaan maken" title="Ongedaan maken">
+            <span data-icon="undo"></span>
+          </button>
+          <button data-action="redo" class="flat" aria-label="Opnieuw toepassen" title="Opnieuw toepassen">
+            <span data-icon="redo"></span>
+          </button>
+          <i></i
+          ><button data-action="versions" class="flat" id="versions">
+            <span data-icon="history"></span>Versies
+          </button>
+        </div>
+        <div class="tracks">
+          <div class="labels"><span data-icon="film"></span><span data-icon="music"></span></div>
+          <div class="trackbody">
+            <div id="ruler"></div>
+            <div id="strip"></div>
+            <canvas id="wave" height="66" width="2800"></canvas>
+            <div id="cursor"></div>
+          </div>
+        </div>
+      </section>
+    </div>
+    <section id="panel" hidden></section>
+  </main>
+  <div id="shade" hidden><section role="dialog" aria-modal="true" id="modal"></section></div>
+  <div id="toast" role="status" hidden></div>
+</div>

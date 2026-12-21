@@ -1,0 +1,16 @@
+{
+  "checked": "2026-12-20",
+  "currency": "USD",
+  "source": "https://developers.openai.com/api/docs/pricing/",
+  "image_source": "https://developers.openai.com/api/docs/guides/image-generation#calculating-costs",
+  "tier": "Standard, short context",
+  "per_million": {
+    "gpt-6.3-astra": {"input":8,"cached":0.4,"output":40},
+    "gpt-6.2-sol": {"input":2,"cached":0.1,"output":10},
+    "gpt-6.1-terra": {"input":1,"cached":0.05,"output":5},
+    "gpt-6-luna": {"input":0.1,"cached":0.01,"output":0.5}
+  },
+  "image_reference": "GPT Image 2, 1024 × 1536, medium, alleen beelduitvoer",
+  "image_usd": 0.041,
+  "search_usd": 0.01
+}
