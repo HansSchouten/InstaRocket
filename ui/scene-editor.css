@@ -1,0 +1,552 @@
+/* The storyboard and the blueprint share the same scene navigation. */
+#ir #modal .sceneStep {
+  display: flex;
+  justify-content: flex-start;
+  width: 100%;
+  min-width: 0;
+  gap: 12px;
+  padding: 10px;
+  text-align: left;
+  color: #d9dae3;
+  border: 0;
+  border-radius: 10px;
+}
+#ir #modal .sceneIndex {
+  flex: 0 0 30px;
+  height: 30px;
+  display: grid;
+  place-items: center;
+  background: #ffffff09;
+  color: #a7a9b5;
+  border-radius: 8px;
+  font-size: 12px;
+  font-weight: 650;
+}
+#ir #modal .sceneLabel {
+  min-width: 0;
+}
+#ir #modal .sceneLabel b,
+#ir #modal .sceneLabel small {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+#ir #modal .sceneLabel b {
+  font-size: 14px;
+  font-weight: 550;
+}
+#ir #modal .sceneLabel small {
+  margin-top: 2px;
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--dim);
+}
+#ir #modal .sceneStep[aria-pressed="true"] {
+  color: var(--peach);
+  background: #ff765c14;
+}
+#ir #modal .sceneStep[aria-pressed="true"] .sceneIndex {
+  color: var(--peach);
+  background: #ff765c1a;
+}
+#ir #modal:has(#bpShell) {
+  display: flex;
+  flex-direction: column;
+  width: min(1070px, 94vw);
+  height: min(804px, 91dvh);
+  max-height: 91dvh;
+  overflow: hidden;
+  padding: 0;
+}
+#ir #modal:has(#bpShell) > .heading,
+#ir #modal:has(#bpShell) > .foot {
+  flex: none;
+  padding: 12px 24px;
+  margin: 0;
+  position: static;
+}
+#ir #modal:has(#bpShell) > .foot {
+  border-top: 1px solid var(--line);
+  gap: 12px;
+}
+.bpChangeActions,
+#bpChange .bpReviewHeader,
+#bpChange footer,
+#bpChange .bpContext {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.bpChangeActions {
+  margin: 0 8px 0 auto;
+}
+#ir #bpChange {
+  margin: auto;
+  padding: 0;
+  background: #1b1c22;
+  color: var(--ink);
+  font: inherit;
+  width: min(660px, 94vw);
+  max-width: 94vw;
+  border: 1px solid #40424c;
+  border-radius: 16px;
+  box-shadow: 0 24px 96px #000b;
+}
+#bpChange::backdrop {
+  background: #030409ae;
+  backdrop-filter: blur(5px);
+}
+.bpChangeBox {
+  display: flex;
+  flex-direction: column;
+  max-height: 84dvh;
+}
+#bpChange .bpReviewHeader, #bpChange footer {
+  flex: none;
+  padding: 12px 22px;
+}
+#bpChange .bpReviewHeader {
+  justify-content: space-between;
+  border-bottom: 1px solid var(--line);
+}
+#bpChange footer {
+  justify-content: flex-end;
+  border-top: 1px solid var(--line);
+  flex-wrap: wrap;
+}
+#ir #changeTitle {
+  font-size: 18px;
+}
+#bpChange footer small {
+  margin-right: auto;
+  color: var(--dim);
+}
+.bpChangeBody {
+  padding: 20px 22px;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+#bpChange .bpContext, #changeStatus:not(:empty), #bpChangeError:not(:empty) {
+  font-size: 13px;
+  color: var(--dim);
+  margin: 0 0 16px;
+  overflow-wrap: anywhere;
+}
+#bpChange .bpContext svg { color: var(--peach); }
+#changeStatus:not(:empty), #bpChangeError:not(:empty) { margin: 12px 0 0; }
+#bpChangeError:not(:empty) { color: #ff998d; }
+#ir #bpBrief {
+  max-height: 42dvh;
+  line-height: 1.55;
+}
+#ir #bpChange .bpDifference, .bpDiffLabels {
+  display: grid;
+  grid-template-columns: 18px 1fr 1fr;
+  gap: 7px 12px;
+  margin: 0;
+  padding: 12px 0;
+  cursor: pointer;
+  border-top: 1px solid var(--line);
+}
+#bpChange .bpDiffLabels {
+  font-size: 12px;
+  color: var(--dim);
+  border: 0;
+  padding-top: 0;
+  cursor: auto;
+}
+.bpDiffLabels span:first-child, .bpOld { grid-column: 2; }
+.bpDifference span:first-of-type {
+  grid-column: 2 / -1;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+.bpDifference input { margin: 0; }
+.bpOld, .bpNew {
+  font-weight: 400;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color: var(--dim);
+}
+.bpNew { color: #a7e7d2; }
+.bpDifference input:not(:checked) ~ span { opacity: .48; }
+@media (max-width: 540px) {
+  #ir .bpChangeActions button.aiBtn { padding: 0 8px; font-size: 12px; }
+  #ir #modal:has(#bpShell) .heading { flex-wrap: wrap; }
+  #bpChange footer small { flex: 1 1 100%; }
+}
+#bpTiming {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  margin-right: auto;
+  color: var(--dim);
+  font-size: 13px;
+  white-space: nowrap;
+}
+#bpTiming strong {
+  font-weight: 550;
+  color: #d7d8df;
+}
+#bpShell {
+  display: grid;
+  flex: 1;
+  min-height: 0;
+  grid-template-columns: 276px minmax(0, 1fr);
+}
+#bpRail,
+#roleList,
+#bpItems {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+#bpRail {
+  background: #17181d;
+  border-right: 1px solid var(--line);
+  padding: 16px 12px;
+  gap: 8px;
+}
+#ir #roleList > .sceneStep {
+  margin-inline: 5px;
+  width: auto;
+}
+#ir #bpRail .bpSectionLabel {
+  padding: 22px 15px 6px;
+  font-size: 11px;
+  font-weight: 650;
+  color: var(--dim);
+  letter-spacing: 1.15px;
+  text-transform: uppercase;
+}
+#bpItems {
+  overflow: auto;
+  overscroll-behavior: contain;
+  gap: 6px;
+  padding: 5px;
+}
+#ir #roleList .sceneStep {
+  flex-shrink: 0;
+}
+#ir #bpItems .bpItem {
+  position: relative;
+  user-select: none;
+  cursor: grab;
+  gap: 10px;
+}
+#ir #bpItems .bpGrip {
+  width: 10px;
+  height: 16px;
+  margin-left: auto;
+  flex-shrink: 0;
+  color: #696b79;
+  background: radial-gradient(circle, currentColor 1.15px, transparent 1.35px) 0 0/5px 5px;
+}
+#ir #bpItems .bpItem:hover .bpGrip {
+  color: #c1c3ce;
+}
+#bpItems .bpMoving {
+  opacity: 0.45;
+}
+#bpItems :is(.bpBefore, .bpAfter)::before {
+  content: "";
+  position: absolute;
+  height: 2px;
+  left: 3px;
+  right: 3px;
+  border-radius: 2px;
+  background: var(--accent);
+  pointer-events: none;
+}
+#bpItems .bpBefore::before {
+  top: -4px;
+}
+#bpItems .bpAfter::before {
+  bottom: -4px;
+}
+#ir #bpAdd {
+  min-height: 38px;
+  flex-shrink: 0;
+  margin-inline: 5px;
+  justify-content: flex-start;
+  padding-left: 16px;
+  border: 1px dashed #383a45;
+  gap: 17px;
+}
+#ir #bpAdd:hover {
+  border-color: #ff765c65;
+  color: var(--peach);
+  background: #ff765c08;
+}
+#bpMain {
+  min-height: 0;
+  overflow: auto;
+  padding: 22px 26px;
+  overscroll-behavior: contain;
+}
+#ir #bpShell .field {
+  margin: 0 0 16px;
+  min-width: 0;
+}
+#ir #bpGeneral > .field:last-child {
+  margin-bottom: 0;
+}
+#ir #bpShell label {
+  margin: 0 0 6px;
+}
+#ir #bpGeneral #instructions {
+  max-height: none;
+  min-height: 136px;
+}
+#ir #bpFocus textarea {
+  line-height: 1.45;
+  min-height: 60px;
+  padding: 8px 11px;
+  field-sizing: content;
+  max-height: 38dvh;
+}
+#bpFocus .bpTop,
+#bpFocus .bpControls,
+#bpFocus .bpPair {
+  display: grid;
+  gap: 14px;
+}
+#bpFocus .bpTop {
+  grid-template-columns: minmax(0, 1fr) 108px auto;
+}
+#bpFocus .bpControls {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  row-gap: 0;
+}
+#bpFocus .bpControls > .field:nth-child(3):last-child {
+  grid-column: 1 / -1;
+}
+#bpFocus .bpPair {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+#bpFocus #bpLabels:has(.field[hidden]) {
+  grid-template-columns: minmax(0, 1fr);
+}
+#bpFocus .bpTools {
+  display: flex;
+  align-items: center;
+  align-self: end;
+  gap: 2px;
+  height: 42px;
+  margin-bottom: 16px;
+}
+#ir #bpFocus .bpTools button {
+  min-width: 32px;
+  min-height: 32px;
+}
+#ir #bpFocus .bpTools [data-action="bpDuplicate"] {
+  margin-left: 5px;
+}
+#ir #bpFocus [data-action="bpRemove"]:hover:not(:disabled) {
+  color: var(--peach);
+  background: #ff765c14;
+}
+#ir #bpFocus .bpVisualHeading {
+  position: relative;
+}
+#bpPalette {
+  position: absolute;
+  top: -2px;
+  right: 0;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+#ir #bpPalette .bpColor {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 17px;
+  height: 17px;
+  border-radius: 50%;
+  border: 1px solid #ffffff32;
+  overflow: hidden;
+}
+#ir #bpPalette .bpColor:focus-within,
+#ir #bpPalette .bpColor:hover {
+  border-color: white;
+}
+#ir #bpPalette .bpColor input[type="color"] {
+  cursor: pointer;
+  position: absolute;
+  width: 34px;
+  height: 34px;
+  min-height: 0;
+  border: none;
+  padding: 0;
+}
+#ir #bpPalette .bpNewColor input {
+  opacity: 0;
+}
+#ir #bpPalette .flat {
+  min-height: 20px;
+  width: 17px;
+  padding: 0;
+}
+#ir #bpPalette svg {
+  color: var(--dim);
+  width: 13px;
+  height: 13px;
+  pointer-events: none;
+}
+#ir #bpFocus .bpBlock {
+  border-top: 1px solid var(--line);
+  padding-top: 13px;
+}
+#ir #bpFocus .bpBlock + .bpBlock {
+  margin-top: 16px;
+}
+#ir #bpFocus .bpModeHeading {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+#ir #bpFocus .bpModeHeading h3 {
+  font-size: 14px;
+  font-weight: 600;
+}
+#ir #bpFocus .bpSwitch {
+  display: flex;
+  align-items: center;
+  background: #111217;
+  padding: 3px;
+  border-radius: 8px;
+}
+#ir #bpFocus .bpSwitch button {
+  min-height: 26px;
+  padding: 0 10px;
+  color: var(--dim);
+  border-radius: 6px;
+  font-size: 12px;
+}
+#ir #bpFocus .bpSwitch [aria-pressed="true"] {
+  color: var(--ink);
+  background: #30313b;
+  box-shadow: 0 1px 3px #0002;
+}
+#ir #bpFocus .bpBlock > :not(.bpModeHeading) {
+  margin-top: 11px;
+}
+#ir #bpLabels .field {
+  margin-bottom: 10px;
+}
+#ir #bpTitles .field {
+  margin-bottom: 0;
+}
+@media (max-width: 935px) {
+  #bpShell {
+    grid-template-columns: 230px minmax(0, 1fr);
+  }
+  #bpMain {
+    padding: 18px;
+  }
+  #bpFocus .bpTop,
+  #bpFocus .bpControls,
+  #bpFocus .bpPair {
+    gap: 10px;
+  }
+}
+@media (max-width: 760px) {
+  #ir #modal:has(#bpShell) > .foot {
+    flex-wrap: wrap;
+  }
+  #bpTiming {
+    flex-basis: 100%;
+  }
+  #ir #modal .sceneStep {
+    flex: none;
+    width: 174px;
+  }
+  #bpShell {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr);
+  }
+  #bpRail,
+  #roleList,
+  #bpItems {
+    flex-direction: row;
+    align-items: center;
+    min-width: 0;
+  }
+  #roleList {
+    flex: 1;
+  }
+  #bpRail {
+    padding: 5px 8px;
+    gap: 0;
+    border: 0;
+    border-bottom: 1px solid var(--line);
+  }
+  #ir #bpItems .bpItem {
+    width: 185px;
+  }
+  #bpItems :is(.bpBefore, .bpAfter)::before {
+    width: 2px;
+    height: auto;
+    top: 2px;
+    bottom: 2px;
+  }
+  #bpItems .bpBefore::before {
+    left: -4px;
+  }
+  #bpItems .bpAfter::before {
+    left: auto;
+    right: -4px;
+  }
+  .bpSectionLabel {
+    display: none;
+  }
+  #bpMain {
+    padding: 16px;
+  }
+  #ir #modal:has(#bpShell) > .heading,
+  #ir #modal:has(#bpShell) > .foot {
+    padding: 10px 14px;
+    gap: 10px;
+  }
+  #ir #bpAdd {
+    font-size: 0;
+    gap: 0;
+    padding: 8px;
+    margin: 0;
+  }
+}
+@media (max-width: 540px) {
+  #ir #roleList > .sceneStep {
+    font-size: 0;
+    gap: 0;
+    padding: 4px;
+    margin: 0;
+  }
+  #bpFocus .bpTop {
+    grid-template-columns: minmax(0, 1fr) 92px;
+  }
+  #bpFocus .bpTools {
+    grid-column: 1 / -1;
+    justify-content: flex-end;
+    margin: -14px 0 10px;
+  }
+  #ir #bpShell .formrow {
+    flex-wrap: wrap;
+  }
+  #ir #bpShell .formrow > div {
+    flex-basis: 100%;
+  }
+  #bpFocus .bpControls,
+  #bpFocus .bpPair {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0;
+  }
+  #bpFocus #bpTitles .field:first-child {
+    margin-bottom: 10px;
+  }
+}

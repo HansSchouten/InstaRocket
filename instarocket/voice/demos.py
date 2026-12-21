@@ -9,14 +9,17 @@ from tempfile import TemporaryDirectory
 from time import perf_counter
 
 from instarocket.rendering.video import run
-from instarocket.storage import OUTPUT, load, save
+from instarocket.storage import ROOT, load, save
 
 from . import local
 from .catalog import CHATTERBOX, PIPER, VOICES, reference, signature
 from .synthesis import LOCK, engine
 
 TEXTS = {"en": "Hi there, how can I help?", "nl": "Hallo daar, hoe kan ik helpen?"}
-DEMOS = OUTPUT / "studio" / "voice-demos"
+
+
+def demo_path(name):
+    return ROOT / "models" / VOICES[name].model.lower() / "demos" / f"{name}.json"
 
 
 def demo_text(name):
@@ -61,9 +64,10 @@ def store_demo(name, path, seconds):
         "mp3",
         "-",
     )
-    DEMOS.mkdir(parents=True, exist_ok=True)
+    target = demo_path(name)
+    target.parent.mkdir(parents=True, exist_ok=True)
     save(
-        DEMOS / f"{name}.json",
+        target,
         {
             "text": demo_text(name),
             "signature": signature(name),
@@ -79,7 +83,7 @@ def _read_demo(path, modified):
 
 
 def demo(name):
-    path = DEMOS / f"{name}.json"
+    path = demo_path(name)
     try:
         data = _read_demo(path, path.stat().st_mtime_ns)
         if data["text"] == demo_text(name) and data["signature"] == signature(name):

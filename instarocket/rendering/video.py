@@ -39,7 +39,9 @@ def frame_cuts(scenes, duration):
         cuts = [0]
         for scene in scenes:
             cuts.append(cuts[-1] + scene["frames"])
-        if cuts[-1] != duration * FPS or any(scene["frames"] < 2 * FPS for scene in scenes):
-            raise ValueError("Ongeldige tijdlijn. Elke scène moet minstens twee seconden duren.")
+        if cuts[-1] != round(duration * FPS) or any(
+            type(scene["frames"]) is not int or scene["frames"] < 9 for scene in scenes
+        ):
+            raise ValueError("Ongeldige tijdlijn. Elke scène moet minstens 0,3 seconde duren.")
         return cuts
     return [round(i * duration * FPS / count) for i in range(count + 1)]

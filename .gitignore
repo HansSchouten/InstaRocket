@@ -2,6 +2,8 @@
 /.venv-chatterbox/
 models/
 output/
+/projects/*
+!/projects/.gitkeep
 __pycache__/
 *.pyc
 .env

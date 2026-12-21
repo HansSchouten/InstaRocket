@@ -1,4 +1,4 @@
-"""A small original instrumental score. Eight beats per scene and accents at each cut."""
+"""A small original instrumental score with eight beats per phrase."""
 
 import math
 import wave
@@ -11,7 +11,7 @@ RATE = 48000
 def score(path, duration, count, mood):
     rng = np.random.default_rng(42)
     beat = duration / (count * 8)
-    stereo = np.zeros((int(duration * RATE), 2))
+    stereo = np.zeros((round(duration * RATE), 2), dtype=np.float32)
     intensity = {"calm": 0.44, "bright": 0.82, "pulse": 1.0}.get(mood, 0.75)
 
     def mix(start, seconds, synth, pan=0.0):
@@ -120,9 +120,12 @@ def score(path, duration, count, mood):
     for delay, level in [(beat * 0.75, 0.115), (beat * 1.5, 0.075), (0.035, 0.095)]:
         n = round(delay * RATE)
         stereo[n:] += level * stereo[:-n, ::-1]
-    audio = np.tanh(stereo * 1.24)
-    audio *= 0.84 / max(np.max(np.abs(audio)), 0.001)
-    audio[-RATE:] *= np.linspace(1, 0, RATE)[:, None] ** 1.4
+    stereo *= 1.24
+    np.tanh(stereo, out=stereo)
+    stereo *= 0.84 / max(stereo.max(), -stereo.min(), 0.001)
+    fade = min(RATE, len(stereo))
+    stereo[-fade:] *= np.linspace(1, 0, fade)[:, None] ** 1.4
     with wave.open(str(path), "wb") as file:
-        file.setparams((2, 2, RATE, len(audio), "NONE", ""))
-        file.writeframes(np.round(audio * 32767).astype("<i2").tobytes())
+        file.setparams((2, 2, RATE, len(stereo), "NONE", ""))
+        for start in range(0, len(stereo), RATE):
+            file.writeframesraw(np.round(stereo[start : start + RATE] * 32767).astype("<i2").tobytes())

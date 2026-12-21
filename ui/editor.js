@@ -101,8 +101,12 @@ export default function mount({ parentElement, data, setTriggerValue }) {
     );
   const btn = (act, text, symbol = "", type = "secondary", title = "") =>
     `<button data-action="${esc(act)}" class="${type}" ${title ? `title="${esc(title)}" aria-label="${esc(title)}"` : ""}>${symbol ? icon(symbol) : ""}${esc(text)}</button>`;
-  const pad = (n) => String(n).padStart(2, "0"),
-    tm = (t) => pad(Math.floor(t / 60)) + ":" + pad(Math.floor(t % 60));
+  const pad = (n) => String(n).padStart(2, "0");
+  function tm(t, precise = false) {
+    const ticks = precise ? Math.round(t * 100) : Math.floor(t) * 100;
+    return pad(Math.floor(ticks / 6000)) + ":" + pad(Math.floor(ticks / 100) % 60)
+      + (ticks % 100 ? "," + pad(ticks % 100) : "");
+  }
   const seconds = (f) => (f / 30).toLocaleString("nl-NL", { maximumFractionDigits: 2 }) + " s";
   const num = (n) => n.toLocaleString("nl-NL"),
     clone = (x) => JSON.parse(JSON.stringify(x));
@@ -115,7 +119,7 @@ export default function mount({ parentElement, data, setTriggerValue }) {
     time = 0,
     playing = false,
     muted = false;
-  let board = "",
+  let board = null,
     queue = [],
     pending = null,
     ownJob = null,
@@ -134,8 +138,13 @@ export default function mount({ parentElement, data, setTriggerValue }) {
   let lastSnapshot = "",
     clock = 0;
   const cur = () => doc.scenes[idx],
-    item = (s) => cfg.library[s.file];
+    item = (s) => s.file ? cfg.library[s.file] : null;
+  const usesMedia = (s) => !!s.file && images["proof" + s.uid]?.uses_media !== false;
+  const styleOf = (s) => cfg.settings.blueprint?.scenes?.[s.uid - 1] || {};
+  const canShowText = (spec) => spec.layout !== "clean" && spec.screen_mode !== "off";
+  const labelOf = (s) => (canShowText(styleOf(s)) && s.title) || styleOf(s).name || "Zonder titel";
   const offset = (i) => doc.scenes.slice(0, i).reduce((a, s) => a + s.frames, 0) / 30;
+  const duration = () => offset(doc.scenes.length);
   const view = $("#canvas"),
     ctx = view.getContext("2d");
   function toast(msg, bad = false, undoPost = "") {
@@ -164,6 +173,10 @@ export default function mount({ parentElement, data, setTriggerValue }) {
     send("event", pending);
   }
   const backgroundActions = ["image", "text", "search", "render", "script", "revise"];
+  const reads = ["post_covers", "post_details", "open_plan"];
+  const busy = () =>
+    !!(pending && !["save", "poll", "refresh", ...reads].includes(pending.action)) ||
+    queue.some((cmd) => !reads.includes(cmd.action));
   let spoken = null;
   function navigate(action, params = {}) {
     pause();
@@ -194,7 +207,7 @@ export default function mount({ parentElement, data, setTriggerValue }) {
         current: () => ({
           cfg,
           doc,
-          busy: (!!pending && !["save", "poll", "refresh"].includes(pending.action)) || queue.length > 0,
+          busy: busy(),
         }),
         open: (project) => navigate("open", { project }),
         setVoice: (voice) => {
@@ -228,6 +241,7 @@ export default function mount({ parentElement, data, setTriggerValue }) {
     if (action === "save") queue = queue.filter((x) => x.action !== "save");
     queue.push(cmd);
     flush();
+    return cmd.id;
   }
   function remember() {
     const snapshot = JSON.stringify(doc);
@@ -264,25 +278,28 @@ export default function mount({ parentElement, data, setTriggerValue }) {
     $("#rows").innerHTML = doc.scenes
       .map(
         (s, i) =>
-          `<button class="row ${idx === i ? "chosen" : ""}" data-action="scene" data-i="${i}" draggable="true"><span class="num">${pad(i + 1)}</span><img draggable="false" alt="" src="${item(s).src}"><span class="text"><b>${esc(s.title) || "Zonder titel"}</b><small>${seconds(s.frames)}</small></span><span class="kind ${item(s).kind}" title="${names[item(s).kind]}">${icon(item(s).kind)}</span></button>`,
+          `<button class="row ${idx === i ? "chosen" : ""}" data-action="scene" data-i="${i}" draggable="true"><span class="num">${pad(i + 1)}</span><canvas class="sceneThumb" aria-hidden="true"></canvas><span class="text"><b>${esc(labelOf(s))}</b><small>${seconds(s.frames)}</small></span><span class="kind" title="${usesMedia(s) ? names[item(s).kind] : "Grafische scène"}">${icon(usesMedia(s) ? item(s).kind : "layers")}</span></button>`,
       )
       .join("");
   }
   function tracks() {
-    $("#length").textContent = cfg.settings.duration + " s";
-    $("#end").textContent = tm(cfg.settings.duration);
-    const ticks = root.clientWidth < 700 ? 3 : 6;
+    $("#length").textContent = seconds(Math.round(duration() * 30));
+    $("#end").textContent = tm(duration(), true);
+    const minWidth = doc.scenes.length * 112;
+    $(".trackbody").style.width = minWidth + "px";
+    const ticks = Math.max(root.clientWidth < 700 ? 3 : 6, Math.floor(minWidth / 160));
     $("#ruler").innerHTML = Array.from(
       { length: ticks + 1 },
       (_, i) =>
-        `<span style="left:${(100 * i) / ticks}%;transform:translateX(-${i === 0 ? 0 : i === ticks ? 100 : 50}%)">${tm(Math.round((i * cfg.settings.duration) / ticks))}</span>`,
+        `<span style="left:${(100 * i) / ticks}%;transform:translateX(-${i === 0 ? 0 : i === ticks ? 100 : 50}%)">${tm(i * duration() / ticks, duration() < ticks || i === ticks)}</span>`,
     ).join("");
     $("#strip").innerHTML = doc.scenes
       .map(
         (s, i) =>
-          `<button draggable="true" class="${idx === i ? "chosen" : ""}" data-action="scene" data-i="${i}" style="flex:${s.frames};background-image:url('${item(s).src}')" title="${esc(s.title)}"><span>${pad(i + 1)} &nbsp; ${esc(s.title)}</span></button>`,
+          `<button draggable="true" class="${idx === i ? "chosen" : ""}" data-action="scene" data-i="${i}" style="flex:${s.frames}" title="${esc(labelOf(s))}"><canvas aria-hidden="true"></canvas><span>${pad(i + 1)} &nbsp; ${esc(labelOf(s))}</span></button>`,
       )
       .join("");
+    refreshPreviews();
   }
   async function waveform() {
     const wave = $("#wave"),
@@ -315,7 +332,8 @@ export default function mount({ parentElement, data, setTriggerValue }) {
   function inspector() {
     const s = cur(),
       meta = item(s);
-    const contest = cfg.settings.blueprint?.format === "photo-of-the-week";
+    const hasMedia = usesMedia(s);
+    const showText = canShowText(styleOf(s));
     const matches = Object.keys(cfg.library).filter((f) => cfg.library[f].uid === s.uid);
     const recent = matches.filter((f) => cfg.library[f].added).reverse();
     const files = [
@@ -326,22 +344,23 @@ export default function mount({ parentElement, data, setTriggerValue }) {
         ...doc.scenes.map((x) => x.file),
         ...Object.keys(cfg.library),
       ]),
-    ].slice(0, 4);
+    ].filter(Boolean).slice(0, 4);
     $("#settings").innerHTML = `<div class="heading"><h2>Scène ${pad(idx + 1)}</h2><div class="pair">
       ${btn("moveUp", "", "up", "flat", "Naar voren verplaatsen")}${btn("moveDown", "", "down", "flat", "Naar achteren verplaatsen")}${btn("remove", "", "remove", "flat", "Scène verwijderen")}</div></div>
+      <div ${showText ? "" : "hidden"}>
       <div class="field"><div class="label"><label for="title">Titel</label><small id="charT">${s.title.length}/43</small></div>
       <input id="title" value="${esc(s.title)}" maxlength="43" placeholder="Titel van de scène"></div>
       <div class="field"><div class="label"><label for="line">Ondertitel</label><small id="charL">${s.line.length}/80</small></div>
-      <textarea id="line" rows="2" maxlength="80" placeholder="Korte tekst op het beeld">${esc(s.line)}</textarea></div>
-      <div ${contest ? "hidden" : ""}>
+      <textarea id="line" rows="2" maxlength="80" placeholder="Korte tekst op het beeld">${esc(s.line)}</textarea></div></div>
+      <div ${!hasMedia ? "hidden" : ""}>
       <div class="subhead"><h3>Afbeelding</h3>${btn("gallery", "Alle beelden", "grid", "flat")}</div>
-      <div class="pics">${files.map((f) => photoButton(f)).join("")}</div>
+      <div class="pics">${hasMedia ? files.map((f) => photoButton(f)).join("") : ""}</div>
       <div class="actions">${btn("image", "AI-beeld", "ai", "aiBtn")}${btn("search", "Zoeken", "search")}${btn("file", "", "export", "secondary", "Foto uploaden")}</div>
       <input type="file" id="file" accept="image/png,image/jpeg,image/webp" hidden>
       </div>
-      ${contest ? '<p class="description">De foto en de makersnaam horen bij dezelfde communitywaarneming.</p>' : ""}
-      <div class="flex" style="justify-content:space-between"><span class="flex muted">${icon(meta.kind)} ${names[meta.kind]}</span>${btn("text", "Tekst met AI", "ai", "link")}</div>
+      <div class="flex" style="justify-content:space-between"><span class="flex muted">${hasMedia ? icon(meta.kind) + " " + names[meta.kind] : icon("layers") + " Grafische scène"}</span>${showText ? btn("text", "Tekst met AI", "ai", "link") : ""}</div>
       <div class="rule"></div>
+      <div ${hasMedia ? "" : "hidden"}>
       <button data-action="adjust" class="disclosure"><span class="flex">${icon("sliders")} Beweging en uitsnede</span>${icon(zoomOpen ? "up" : "down")}</button>
       <div ${zoomOpen ? "" : "hidden"} style="margin:12px 0 16px">
         <select id="motion" aria-label="Camerabeweging">${Object.entries({
@@ -353,28 +372,72 @@ export default function mount({ parentElement, data, setTriggerValue }) {
           .map(([v, t]) => `<option value="${v}" ${v === s.motion ? "selected" : ""}>${t}</option>`)
           .join("")}</select>
         ${["focus_x", "focus_y"].map((k, j) => `<label for="${k}" style="margin-top:12px">${j ? "Verticaal" : "Horizontaal"} focuspunt</label><input id="${k}" type="range" min="0" max="100" value="${s[k]}">`).join("")}
-      </div>
+      </div></div>
       <div class="subhead" style="margin:10px 0 0"><div class="flex">${icon("clock")} Duur</div>
-      <div class="flex">${btn("shorter", "−", "", "flat", "Halve seconde korter")}<span>${seconds(s.frames)}</span>${btn("longer", "+", "", "flat", "Halve seconde langer")}</div></div>
+      <div class="flex">${btn("shorter", "−", "", "flat", "Scène inkorten")}<span>${seconds(s.frames)}</span>${btn("longer", "+", "", "flat", "Scène verlengen")}</div></div>
       <div class="foot">${icon("check")} Lokaal bewerken en renderen · 0 tokens</div>`;
-    $("[data-action=moveUp]").disabled = !!cfg.proofs || idx === 0;
-    $("[data-action=moveDown]").disabled = !!cfg.proofs || idx === doc.scenes.length - 1;
-    $("[data-action=remove]").disabled = !!cfg.proofs || doc.scenes.length <= 2;
-    $("[data-action=shorter]").disabled = s.frames < 75;
-    $("[data-action=longer]").disabled =
-      doc.scenes[idx === doc.scenes.length - 1 ? idx - 1 : idx + 1].frames < 75;
+    $("[data-action=moveUp]").disabled = idx === 0;
+    $("[data-action=moveDown]").disabled = idx === doc.scenes.length - 1;
+    $("[data-action=remove]").disabled = doc.scenes.length === 1;
+    $("[data-action=shorter]").disabled = s.frames <= 9;
   }
   function draw() {
-    const W = view.width || 1080,
-      H = view.height || 1920,
-      S = Math.min(W / 1080, H / 1350);
-    const s = cur(),
-      proof = cfg.proofs?.[idx],
-      im = proof?.background ? images["bg" + idx] : images[s.file],
-      artwork = images["layer" + idx];
-    const p = Math.min(1, Math.max(0, ((time - offset(idx)) * 30) / s.frames));
-    $("#now").textContent = tm(time);
-    $("#cursor").style.left = (time * 100) / cfg.settings.duration + "%";
+    const p = Math.min(1, Math.max(0, ((time - offset(idx)) * 30) / cur().frames));
+    $("#now").textContent = tm(time, duration() < 1 || time === duration());
+    const fraction = time / duration();
+    $("#cursor").style.left = (fraction * 100) + "%";
+    const viewport = $(".timeViewport");
+    if (viewport.scrollWidth > viewport.clientWidth) {
+      const cursor = viewport.scrollWidth * fraction;
+      if (cursor < viewport.scrollLeft || cursor > viewport.scrollLeft + viewport.clientWidth)
+        viewport.scrollLeft = Math.max(0, cursor - viewport.clientWidth * 0.15);
+    }
+    paintScene(ctx, idx, p);
+  }
+
+  // The player, scene list and filmstrip all paint the same composition.
+  let previewFrame = 0;
+  function refreshPreviews() {
+    if (previewFrame) return;
+    previewFrame = requestAnimationFrame(() => {
+      previewFrame = 0;
+      if (!doc || mode !== "editor" || !root.isConnected) return;
+      const thumbs = $$("#rows canvas"), clips = $$("#strip canvas");
+      const height = 152, width = Math.round(height * view.width / view.height);
+      const sample = document.createElement("canvas");
+      sample.width = width;
+      sample.height = height;
+      const sampleCtx = sample.getContext("2d");
+      const clipHeight = $("#strip").clientHeight || 1;
+      const widths = clips.map((c) => c.clientWidth);
+      thumbs.forEach((thumb, i) => {
+        thumb.width = width;
+        thumb.height = height;
+        paintScene(thumb.getContext("2d"), i, 0);
+        const clip = clips[i];
+        if (!clip || !widths[i]) return;
+        // Repeat full frames along the time axis, sampling camera and countdown motion.
+        clip.height = height;
+        clip.width = Math.max(1, Math.min(8192, Math.round(height * widths[i] / clipHeight)));
+        const strip = clip.getContext("2d");
+        const count = Math.ceil(clip.width / width);
+        const left = Math.round((clip.width - count * width) / 2);
+        for (let j = 0; j < count; ++j) {
+          paintScene(sampleCtx, i, (j + 0.5) / count);
+          strip.drawImage(sample, left + j * width, 0);
+        }
+      });
+    });
+  }
+  new ResizeObserver(refreshPreviews).observe($("#strip"));
+
+  function paintScene(ctx, index, p) {
+    const W = ctx.canvas.width, H = ctx.canvas.height;
+    const s = doc.scenes[index],
+      movement = (s.uid - 1) % 6,
+      proof = images["proof" + s.uid],
+      im = proof?.background ? images["bg" + s.uid] : images[s.file],
+      artwork = images["layer" + s.uid];
     if (!im?.naturalWidth || (proof && !artwork?.naturalWidth)) {
       ctx.fillStyle = "#22242d";
       ctx.fillRect(0, 0, W, H);
@@ -390,9 +453,9 @@ export default function mount({ parentElement, data, setTriggerValue }) {
       1.125 - 0.11 * u,
       1.01 + 0.13 * u,
       1.19 - 0.14 * u,
-    ][idx % 6];
-    let a = [x, x, x, 0.88 - 0.69 * u, 0.18 + 0.6 * u, 0.83 - 0.64 * u][idx % 6],
-      b = idx % 6 === 1 ? 1 - u : y;
+    ][movement];
+    let a = [x, x, x, 0.88 - 0.69 * u, 0.18 + 0.6 * u, 0.83 - 0.64 * u][movement],
+      b = movement === 1 ? 1 - u : y;
     if (s.motion !== "auto") {
       z = s.motion === "still" ? 1 : s.motion === "in" ? 1 + 0.15 * u : 1.15 - 0.15 * u;
       a = x;
@@ -405,67 +468,19 @@ export default function mount({ parentElement, data, setTriggerValue }) {
     const xx = Math.max(0, Math.min(w - cw, w * x - cw / 2)) + (cw - cw / z) * a;
     const yy = Math.max(0, Math.min(h - ch, h * y - ch / 2)) + (ch - ch / z) * b;
     ctx.drawImage(im, xx, yy, cw / z, ch / z, 0, 0, W, H);
-    if (proof) {
-      ctx.drawImage(artwork, 0, 0, W, H);
-      if (proof.counter) {
-        const r = Math.min(W / 1080, H / 1680) * 320;
-        ctx.save();
-        ctx.translate(W / 2, H * 0.397);
-        ctx.beginPath();
-        ctx.arc(0, 0, r, 0, 2 * Math.PI);
-        ctx.fillStyle = "#112824bf";
-        ctx.fill();
-        ctx.lineWidth = Math.max(2, r * 0.018);
-        ctx.strokeStyle = "#dcff88";
-        ctx.beginPath();
-        ctx.arc(0, 0, r, -Math.PI / 2, Math.PI * (1.5 - 2 * p));
-        ctx.stroke();
-        ctx.textAlign = "center";
-        ctx.textBaseline = "middle";
-        ctx.fillStyle = "#fffdf2";
-        ctx.font = Math.round(r * 1.1) + "px Georgia,serif";
-        ctx.fillText(String(Math.max(1, Math.ceil((s.frames * (1 - p)) / 30))), 0, 0);
-        ctx.restore();
-      }
-      return;
+    if (!proof) return;
+    ctx.drawImage(artwork, 0, 0, W, H);
+    if (proof.counter) {
+      const label = String(Math.max(1, Math.ceil(s.frames * (1 - p) / 30)));
+      const r = .19 * Math.min(W, H);
+      ctx.save();
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillStyle = "#fff";
+      ctx.font = "bold " + Math.round(Math.min(.96, 2.45 / label.length) * r) + "px Arial,sans-serif";
+      ctx.fillText(label, W / 2, H * .377);
+      ctx.restore();
     }
-    const g = ctx.createLinearGradient(0, (690 * H) / 1920, 0, (1400 * H) / 1920);
-    g.addColorStop(0, "rgba(5,12,22,0)");
-    g.addColorStop(1, "rgba(5,12,22," + (idx ? 0.76 : 0.7) + ")");
-    ctx.fillStyle = g;
-    ctx.fillRect(0, (690 * H) / 1920, W, H);
-    const yText = (y) => (1320 * H) / 1920 + (y - 1320) * S;
-    function write(t, size, serif, x, y, width, align) {
-      size = Math.round(size * S);
-      width *= W / 1080;
-      const type = serif ? " Georgia,serif" : ' "Segoe UI",sans-serif';
-      do {
-        ctx.font = (serif ? "400 " : "600 ") + size + "px" + type;
-        size -= Math.max(1, Math.round(2 * S));
-      } while (ctx.measureText(t).width > width && size > 1);
-      ctx.fillStyle = "#fff8e9";
-      ctx.textAlign = align;
-      ctx.fillText(t, x, yText(y), width);
-    }
-    const cover = idx === 0,
-      pos = cover ? W / 2 : (82 * W) / 1080,
-      align = cover ? "center" : "left";
-    write(s.title, cover ? 240 : 133, true, pos, cover ? 1324 : 1320, cover ? 890 : 825, align);
-    write(s.line, 49, false, pos, cover ? 1450 : 1425, cover ? 890 : 825, align);
-    const tag = cover
-      ? String(cfg.settings.duration).split("").join("  ") + "    S E C O N D E N"
-      : pad(idx + 1) + "    /    " + pad(doc.scenes.length);
-    write(tag, cover ? 27 : 32, false, pos + (cover ? 24 : 53) * S, cover ? 1074 : 1166, 600, align);
-    ctx.fillStyle = "#ff593d";
-    ctx.beginPath();
-    ctx.arc(
-      cover ? W / 2 - ctx.measureText(tag).width / 2 - 10 * S : pos + 16 * S,
-      yText(cover ? 1064 : 1155),
-      15 * S,
-      0,
-      Math.PI * 2,
-    );
-    ctx.fill();
   }
   function pause() {
     playing = false;
@@ -473,13 +488,13 @@ export default function mount({ parentElement, data, setTriggerValue }) {
     $("#play").innerHTML = icon("play");
   }
   function seek(t) {
-    time = Math.max(0, Math.min(t, cfg.settings.duration));
-    let j = 0;
-    while (j < doc.scenes.length - 1 && time >= offset(j + 1)) j++;
+    time = Math.max(0, Math.min(t, duration()));
+    let j = 0, end = doc.scenes[0].frames;
+    while (j < doc.scenes.length - 1 && time >= end / 30) end += doc.scenes[++j].frames;
     if (j !== idx) {
       idx = j;
       previous = "";
-      updateScene();
+      updateScene(false);
       const el = $(".row.chosen");
       el?.scrollIntoView({ block: "nearest" });
     }
@@ -492,7 +507,7 @@ export default function mount({ parentElement, data, setTriggerValue }) {
     }
     if (!playing) return;
     seek((performance.now() - clock) / 1000);
-    if (time >= cfg.settings.duration) {
+    if (time >= duration()) {
       pause();
       return;
     }
@@ -503,7 +518,7 @@ export default function mount({ parentElement, data, setTriggerValue }) {
       pause();
       return;
     }
-    if (time >= cfg.settings.duration) seek(0);
+    if (time >= duration()) seek(0);
     playing = true;
     clock = performance.now() - time * 1000;
     if (audio) {
@@ -513,9 +528,16 @@ export default function mount({ parentElement, data, setTriggerValue }) {
     $("#play").innerHTML = icon("pause");
     tick();
   }
-  function updateScene() {
-    rows();
-    tracks();
+  function updateScene(rebuild = true) {
+    if (rebuild) {
+      rows();
+      tracks();
+    } else {
+      for (const list of [$("#rows"), $("#strip")]) {
+        list.querySelector(".chosen")?.classList.remove("chosen");
+        list.children[idx]?.classList.add("chosen");
+      }
+    }
     inspector();
     status();
     draw();
@@ -531,32 +553,23 @@ export default function mount({ parentElement, data, setTriggerValue }) {
     previous = "";
     idx = Math.max(0, Math.min(doc.scenes.length - 1, i));
     time = offset(idx);
-    updateScene();
+    updateScene(false);
+    $(".row.chosen")?.scrollIntoView({ block: "nearest" });
     $(".right").scrollTop = 0;
   }
   function replace(file, which = idx) {
-    if (!cfg.library[file] || which < 0) return;
-    if (cfg.settings.blueprint?.format === "photo-of-the-week" && file !== doc.scenes[which].file) {
-      toast(
-        "Maak voor een andere communityfoto een nieuwe post, zodat de maker en bron blijven kloppen.",
-        true,
-      );
-      return;
-    }
+    const scene = doc.scenes[which];
+    if (!scene || !cfg.library[file] || !usesMedia(scene) || scene.file === file) return;
     pause();
     remember();
     idx = which;
-    const kind = cfg.settings.blueprint?.format;
-    if (kind === "guess-bird-reel") doc.scenes.forEach((s) => (s.file = file));
-    if (kind === "country-spotlight" && (which === 0 || which === 4))
-      doc.scenes[0].file = doc.scenes[4].file = file;
-    cur().file = file;
-    cur().focus_x = cur().focus_y = 50;
+    scene.file = file;
+    scene.focus_x = scene.focus_y = 50;
     dirty();
     refresh();
   }
   function move(i, j) {
-    if (cfg.proofs || i === j || i < 0 || j < 0 || j >= doc.scenes.length) return;
+    if (i === j || !doc.scenes[i] || !doc.scenes[j]) return;
     remember();
     doc.scenes.splice(j, 0, doc.scenes.splice(i, 1)[0]);
     idx = j;
@@ -565,12 +578,14 @@ export default function mount({ parentElement, data, setTriggerValue }) {
   }
   function popup(title, body, foot = "") {
     pause();
+    board = null;
     $("#shade").hidden = false;
     $("#modal").innerHTML =
       `<div class="heading"><h2>${esc(title)}</h2>${btn("close", "", "close", "flat", "Sluiten")}</div>${body}${foot ? '<div class="foot">' + foot + "</div>" : ""}`;
     $("#modal").scrollTop = 0;
   }
   function close() {
+    board = null;
     if ($("#voicePicker").open) $("#voicePicker").close();
     if ($("#trashConfirm").open) $("#trashConfirm").close();
     $("#shade").hidden = true;
@@ -596,7 +611,7 @@ export default function mount({ parentElement, data, setTriggerValue }) {
       ? shot.query || s.title
       : text
         ? s.title + " — " + s.line + " · " + shot.subject
-        : item(s).added && item(s).kind === "ai"
+        : item(s)?.added && item(s).kind === "ai"
           ? item(s).title
           : shot.subject;
     const desc = web
@@ -612,23 +627,94 @@ export default function mount({ parentElement, data, setTriggerValue }) {
       `<span class="muted">${web ? "0 Codex-tokens" : "Gebruikt je Codex-abonnement"}</span>${btn("do-" + action, web ? "Zoek foto’s" : text ? "Schrijf tekst" : "Maak AI-beeld", web ? "search" : "ai", "primary")}`,
     );
   }
-  function showPlan(name) {
-    const plan = cfg.plans.find((p) => p.name === name);
+  function showPlan(plan) {
     if (!plan) return;
-    const remaining = plan.scenes.filter((s) => !s.existing);
-    const n = remaining.filter((s) => s.source === "ai").length;
-    const hybrid =
-      plan.scenes.some((s) => s.source === "ai") && plan.scenes.some((s) => s.source === "web");
+    const rendered = plan.copy_origin === "rendered";
+    const hybrid = plan.mode === "hybrid";
+    const at = (frames) => tm(frames / 30, true);
+    const field = (id, label, value, max, rows = 1, locked = false) =>
+      `<div class="storyField"><label for="${id}">${label}</label>` +
+      (rows === 1
+        ? `<input id="${id}" maxlength="${max}" value="${esc(value)}">`
+        : `<textarea id="${id}" rows="${rows}" maxlength="${max}"${locked ? " readonly" : ""}>${esc(value)}</textarea>`) +
+      "</div>";
+    let cursor = 0;
+    const steps = [],
+      panes = [];
+    function step(index, badge, label, info, preview = "") {
+      steps.push(`<button data-action="storyStep" data-key="${index}" class="sceneStep"
+        aria-pressed="${index === 0}" aria-controls="storyPane${index}">
+        <span class="sceneIndex">${badge}</span>
+        <span class="sceneLabel"><b>${esc(label)}</b><small>${info}</small>
+        <span class="storyExcerpt" id="storyExcerpt${index}">${esc(preview)}</span></span></button>`);
+    }
+    plan.scenes.forEach((s, i) => {
+      const start = cursor;
+      cursor += s.frames;
+      const headline = s.name || s.role || s.subject || "Scène " + pad(i + 1);
+      const visible = canShowText(s), spoken = plan.voice && s.voice_mode !== "off";
+      const preview = (visible && s.title) || (spoken && s.narration) || (visible && s.line) || s.visual;
+      step(i, pad(i + 1), headline, at(start) + " – " + at(cursor), preview);
+      const ai = s.source === "ai";
+      const source = !ai && s.source !== "web" ? "" : `<details class="storySource">
+        <summary>${ai ? "Beeldprompt" : "Zoekwoorden voor webfoto"}${s.existing ? " · bewaard" : ""}</summary>
+        <textarea id="storySource${i}" class="shot" rows="${ai ? 4 : 2}" aria-label="${ai ? "Beeldprompt" : "Zoekwoorden"}" maxlength="32000"${s.existing || rendered ? " readonly" : ""}>${esc(ai ? s.image_prompt : s.query)}</textarea></details>`;
+      panes.push(`<section class="storyPane" id="storyPane${i}" ${i ? "hidden" : ""}>
+        <h3>${esc(s.role || headline)}</h3>
+        ${visible ? field("storyTitle" + i, "Titel in beeld", s.title, 43) +
+          field("storyLine" + i, "Tweede regel", s.line, 80) : ""}
+        ${spoken ? field("storyVoice" + i, "Voice-over", s.narration, 400, 2)
+          : plan.voice ? `<div class="storyQuiet">${icon("mute")} Geen voice-over</div>` : ""}
+        ${field("storyVisual" + i, "Beeldregie", s.visual, 4000, 3, rendered)}
+        ${source}
+      </section>`);
+    });
+    const last = plan.scenes.length;
+    step(last, icon("send"), "Publicatie", "Caption en hashtags");
+    panes.push(`<section class="storyPane" id="storyPane${last}" ${last ? "hidden" : ""}>
+      <h3>Publicatie</h3>
+      ${field("storyCaption", "Caption", plan.caption, 6000, 10)}
+      ${field("storyTags", "Hashtags", plan.hashtags, 1000, 3)}
+    </section>`);
     popup(
       "Storyboard · " + plan.title,
-      `<p class="description">${esc(plan.type_name || "Vrije opbouw")} · ${plan.width || 1080} × ${plan.height || 1920} · ${plan.duration || 30} s · ${plan.voice ? "met voice-over" : "zonder voice-over"}</p><p class="description">Nog te maken of op te zoeken · ${n} AI-beelden en ${remaining.length - n} zoekopdrachten. Codex kiest foto’s, schrijft de teksten en maakt de caption. Bestaande beelden worden hergebruikt. Je kunt ze na de productie in de montage vervangen.</p>
-      ${plan.scenes.map((s) => `<div class="field"><label>${pad(s.id)} · ${s.existing ? esc(s.existing) + " (bewaard)" : s.source === "ai" ? "AI-beeld" : "Webfoto"} · ${esc(s.subject)}</label><textarea rows="${s.source === "ai" ? 3 : 1}" maxlength="32000" class="shot" ${s.existing ? "readonly" : ""}>${esc(s.source === "ai" ? s.image_prompt : s.query)}</textarea></div>`).join("")}
-      ${plan.narration?.length ? `<h3>Voice-over aanpassen</h3><p class="description">Verkort zo nodig de zin van een scène. Laat een veld leeg voor stilte.</p>${plan.narration.map((line, i) => `<div class="field"><label for="retry${i}">Scène ${pad(i + 1)}</label><textarea rows="2" class="retry" maxlength="400" id="retry${i}">${esc(line)}</textarea></div>`).join("")}` : ""}
-      ${hybrid ? `<label for="extra">Extra AI-beelden bij ontbrekende webfoto’s (limiet voor de hele Reel)</label><input type="number" min="0" max="16" id="extra" value="${Number(plan.extra ?? 2)}">` : ""}`,
-      (desk?.removeButton(name) || "") +
-        `<span class="muted">Gebruikt Codex</span>${btn("build", "Post in wachtrij", "plus", "primary")}`,
+      `<div id="storyboard">
+        <div class="storyMeta">${esc(plan.type_name || "Vrije opbouw")} · ${at(cursor)} · ${plan.width || 1080} × ${plan.height || 1920}
+        </div>
+        <div class="storySteps" role="group" aria-label="Scènes en publicatie">${steps.join("")}</div>
+        ${panes.join("")}
+      </div>`,
+      (desk?.removeButton(plan.name) || "") +
+        (hybrid ? `<label class="storyExtra" for="extra">Extra AI-beelden <input type="number" min="0" max="16" id="extra" value="${Number(plan.extra ?? 2)}"></label>` : "") +
+        btn("save_plan", "Opslaan") + btn("build", "Post in wachtrij", "plus", "primary"),
     );
-    board = name;
+    board = plan;
+  }
+  function submitPlan(action) {
+    if (!board) return;
+    if (busy()) {
+      toast("Wacht even tot de vorige opdracht klaar is.");
+      return;
+    }
+    const scenes = board.scenes.map((_, i) => ({
+      title: $("#storyTitle" + i)?.value || "",
+      line: $("#storyLine" + i)?.value || "",
+      narration: $("#storyVoice" + i)?.value || "",
+      visual: $("#storyVisual" + i).value,
+      ...($("#storySource" + i) && { description: $("#storySource" + i).value }),
+    }));
+    emit(
+      action,
+      {
+        plan: board.name,
+        plan_revision: board.revision,
+        scenes,
+        caption: $("#storyCaption").value,
+        hashtags: $("#storyTags").value,
+        extra: Number($("#extra")?.value ?? board.extra ?? 0),
+      },
+      false,
+    );
   }
   function versionLabel(v) {
     return v === "original"
@@ -649,8 +735,8 @@ export default function mount({ parentElement, data, setTriggerValue }) {
       ai = [];
     doc.scenes.forEach((s, i) => {
       const m = item(s);
+      if (!m) return;
       if (m.kind === "web" && !web.some((line) => line.includes(m.page))) {
-        if (m.audio_credit) web.push(m.audio_credit);
         web.push(`${pad(i + 1)} · ${m.title} — ${m.author} · ${m.page} · ${m.license} ${m.license_url}`);
       }
       if (m.kind === "ai") ai.push(i + 1);
@@ -687,7 +773,7 @@ export default function mount({ parentElement, data, setTriggerValue }) {
         <div class="field"><label for="caption">Caption</label><textarea rows="4" id="caption">${esc(doc.caption)}</textarea></div>
         <div class="field"><label for="hashtags">Hashtags</label><input id="hashtags" value="${esc(doc.hashtags)}"></div>
         <div class="subhead"><h2>Bericht met credits</h2>${btn("copy", "Kopieer bericht", "copy")}</div><div class="credits">${esc(postText())}</div>
-        ${cfg.settings?.blueprint?.format === "photo-of-the-week" ? '<p class="description">Vraag de fotograaf toestemming vóór je de communityfoto op Instagram plaatst. De standaardvideo is stil zodat je zelf audio kunt kiezen.</p>' : ""}<p class="description">Credits volgen de huidige fotokeuze. Controleer de bronpagina’s en licenties voor publicatie.</p></div>
+        <p class="description">Credits volgen de huidige fotokeuze. Controleer de bronpagina’s en licenties voor publicatie.</p></div>
         <div class="block"><h2>Gerenderde versies</h2>${videos()}</div>${desk?.removeButton(cfg.project) || ""}`;
       return;
     }
@@ -737,8 +823,8 @@ export default function mount({ parentElement, data, setTriggerValue }) {
         return;
       }
       remember();
-      doc.voice ||= cfg.settings.blueprint?.format ? defaultPiper(cfg.voices) : "nl_NL-pim-medium";
-      doc.scenes.forEach((s, i) => (s.narration = res.lines[i]));
+      doc.voice ||= cfg.settings.voice || defaultPiper(cfg.voices);
+      doc.scenes.forEach((s, i) => (s.narration = styleOf(s).voice_mode === "off" ? "" : res.lines[i]));
       dirty();
       refresh();
       toast(
@@ -753,7 +839,7 @@ export default function mount({ parentElement, data, setTriggerValue }) {
       return;
     }
     if (res.plan) {
-      showPlan(res.plan);
+      desk?.openPlan(res.plan);
       return;
     }
     if (res.version) {
@@ -816,7 +902,7 @@ export default function mount({ parentElement, data, setTriggerValue }) {
     changed = false;
     previous = "";
     images = {};
-    const name = doc ? cfg.defaults.scenes[0].title : "Projecten";
+    const name = doc ? cfg.title || labelOf(cfg.defaults.scenes[0]) : "Projecten";
     $("#projects").innerHTML = "<span>" + esc(name) + "</span>" + icon("down");
     $("#audio").innerHTML = icon(muted ? "mute" : "audio");
     $("#render").disabled = !doc;
@@ -844,15 +930,18 @@ export default function mount({ parentElement, data, setTriggerValue }) {
   }
   function loadImages() {
     cfg.proofs?.forEach((proof, i) => {
+      const uid = cfg.draft.scenes[i].uid;
+      images["proof" + uid] = proof;
       for (const [key, src] of [
-        ["bg" + i, proof.background],
-        ["layer" + i, proof.layer],
+        ["bg" + uid, proof.background],
+        ["layer" + uid, proof.layer],
       ]) {
         if (!src || images[key]?.src === src) continue;
         const img = new Image();
         images[key] = img;
         img.onload = () => {
-          if (doc && i === idx) draw();
+          if (doc && cur()?.uid === uid) draw();
+          refreshPreviews();
         };
         img.src = src;
       }
@@ -863,6 +952,7 @@ export default function mount({ parentElement, data, setTriggerValue }) {
       images[f] = im;
       im.onload = () => {
         if (doc && cur()?.file === f) draw();
+        refreshPreviews();
       };
       im.src = v.src;
     }
@@ -896,12 +986,18 @@ export default function mount({ parentElement, data, setTriggerValue }) {
     if (pending && reply.id === pending.id) {
       const command = pending;
       pending = null;
-      if (reply.error) {
+      if (reply.error && reads.includes(command.action)) {
+        if (command.action === "post_covers") desk?.reply({ action: command.action }, command);
+        else toast(reply.error, true);
+      } else if (reply.error) {
         if ((command.action === "listen" || queue.some((cmd) => cmd.action === "listen")) && $("#listenArea"))
           $("#listenArea").textContent = "";
         queue = [];
+        desk?.cancelRequests();
         if (ownJob?.id === reply.id) ownJob = null;
-        toast(reply.error, true);
+        if (command.action === "redesign" && $("#bpChange")?.open) {
+          $("#bpChangeError").textContent = reply.error;
+        } else toast(reply.error, true);
         $("#saved").textContent = "Controleer wijzigingen";
       } else {
         if (command.draft) rev = cfg.revision;
@@ -927,7 +1023,12 @@ export default function mount({ parentElement, data, setTriggerValue }) {
           if (!$("#voicePicker").open)
             spoken.play().catch(() => toast("Druk op afspelen bij het stemvoorbeeld."));
         }
-        desk?.reply(reply);
+        desk?.reply(reply, command);
+        if (reply.action === "save_plan") {
+          if (board?.name === command.plan) close();
+          if (!cfg.project) desk?.refreshHome();
+          toast("Storyboard opgeslagen");
+        }
         if (["metadata", "final"].includes(reply.action) && mode === "post") panel("post");
       }
     }
@@ -956,7 +1057,7 @@ export default function mount({ parentElement, data, setTriggerValue }) {
         job.project === cfg.project &&
         (!job.project_id || job.project_id === cfg.workspace?.project_id)
       ) {
-        if (mode === "home") desk?.home();
+        if (mode === "home") desk?.refreshHome();
         if (mode === "usage") panel("usage");
         if (job.error) toast(job.error, true);
         else if (job.result) result(job.result, request);
@@ -966,6 +1067,13 @@ export default function mount({ parentElement, data, setTriggerValue }) {
   }
   root.addEventListener("input", (e) => {
     const f = e.target.id;
+    const story = board && /^story(Title|Line|Voice|Visual)(\d+)$/.exec(f);
+    if (story) {
+      const i = story[2];
+      $("#storyExcerpt" + i).textContent =
+        $("#storyTitle" + i)?.value || $("#storyVoice" + i)?.value || $("#storyLine" + i)?.value || $("#storyVisual" + i).value;
+      return;
+    }
     if (e.target.classList?.contains("narrate")) {
       if (previous !== f) {
         remember();
@@ -988,11 +1096,14 @@ export default function mount({ parentElement, data, setTriggerValue }) {
       if (f === "title" || f === "line") {
         $(f === "title" ? "#charT" : "#charL").textContent = cur()[f].length + "/" + e.target.maxLength;
         if (f === "title") {
-          rows();
-          tracks();
+          $(".row.chosen b").textContent = labelOf(cur());
+          const clip = $("#strip .chosen");
+          clip.title = labelOf(cur());
+          clip.querySelector("span").textContent = pad(idx + 1) + "  " + labelOf(cur());
         }
       }
       draw();
+      refreshPreviews();
     }
     dirty();
   });
@@ -1012,7 +1123,7 @@ export default function mount({ parentElement, data, setTriggerValue }) {
     if (e.target.id === "showLocal") $$("details.local").forEach((el) => (el.hidden = !e.target.checked));
   });
   root.addEventListener("keydown", (e) => {
-    if ($("#trashConfirm").open || $("#voicePicker").open) return;
+    if ($("#trashConfirm").open || $("#voicePicker").open || $("#bpChange")?.open) return;
     if (e.key === "Escape") {
       close();
       $(".stage").classList.remove("large");
@@ -1058,7 +1169,7 @@ export default function mount({ parentElement, data, setTriggerValue }) {
     if (e.target.closest("#ruler,#wave")) {
       pause();
       const r = $(".trackbody").getBoundingClientRect();
-      seek(((e.clientX - r.left) * cfg.settings.duration) / r.width);
+      seek(((e.clientX - r.left) * duration()) / r.width);
       return;
     }
     const b = e.target.closest("button[data-action]");
@@ -1077,8 +1188,15 @@ export default function mount({ parentElement, data, setTriggerValue }) {
       panel(a);
       return;
     }
-    if (a === "pending") {
-      showPlan(cfg.plans[+b.dataset.i].name);
+    if (a === "storyStep") {
+      const active = +b.dataset.key;
+      $$("#storyboard .sceneStep").forEach((el, i) => el.setAttribute("aria-pressed", i === active));
+      $$("#storyboard .storyPane").forEach((el, i) => (el.hidden = i !== active));
+      b.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+      return;
+    }
+    if (a === "save_plan" || a === "build") {
+      submitPlan(a);
       return;
     }
     if (a === "close") {
@@ -1134,21 +1252,20 @@ export default function mount({ parentElement, data, setTriggerValue }) {
       return;
     }
     if (a === "remove") {
-      if (cfg.proofs) return;
+      if (doc.scenes.length === 1) return;
       remember();
-      const removed = doc.scenes.splice(idx, 1)[0];
+      doc.scenes.splice(idx, 1);
       idx = Math.min(idx, doc.scenes.length - 1);
-      cur().frames += removed.frames;
       dirty();
       refresh();
       toast("Scène verwijderd uit het concept. Ongedaan maken is mogelijk.");
       return;
     }
     if (a === "shorter" || a === "longer") {
-      const delta = a === "shorter" ? -15 : 15;
+      const frames = Math.max(9, cur().frames + (a === "shorter" ? -15 : 15));
+      if (frames === cur().frames) return;
       remember();
-      cur().frames += delta;
-      doc.scenes[idx === doc.scenes.length - 1 ? idx - 1 : idx + 1].frames -= delta;
+      cur().frames = frames;
       dirty();
       refresh();
       return;
@@ -1188,7 +1305,7 @@ export default function mount({ parentElement, data, setTriggerValue }) {
       return;
     }
     if (
-      (cfg.job?.running && a !== "build") ||
+      cfg.job?.running ||
       queue.some((q) => backgroundActions.includes(q.action)) ||
       backgroundActions.includes(pending?.action)
     ) {
@@ -1216,20 +1333,6 @@ export default function mount({ parentElement, data, setTriggerValue }) {
       emit("render");
       toast("Lokale render aangevraagd · 0 tokens");
       return;
-    }
-    if (a === "build") {
-      if (!board) return;
-      emit(
-        "build",
-        {
-          plan: board,
-          descriptions: $$(".shot").map((el) => el.value),
-          narration: $$(".retry").map((el) => el.value),
-          extra: Number($("#extra")?.value || 0),
-        },
-        false,
-      );
-      close();
     }
   });
   root.studio = update;

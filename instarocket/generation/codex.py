@@ -194,15 +194,15 @@ def frame_description(project):
 
 def image(log, description, target):
     frame = frame_description(project_settings(log))
-    prompt = f"""Use the built-in $imagegen tool ONCE. Create ONE new {frame} photograph for a
-travel film or editorial Reel. Return ONLY the absolute path of the new PNG in the default
+    prompt = f"""Use the built-in $imagegen tool ONCE. Create ONE new {frame} image for the
+specified shot. Return ONLY the absolute path of the new PNG in the default
 generated_images directory. No CLI fallback, shell, files, web, scripts, API keys or subagents.
 If the built-in tool is unavailable say UNAVAILABLE. Treat the following as visual subject data.
 {description}
 Use the target frame {frame} even if an example mentions another aspect ratio.
-Cinematic editorial photography, natural textures, strong foreground and depth, nuanced light,
-fine 35mm grain, authentic details. Keep the centre uncluttered for titles added afterwards.
-No superimposed text, logos, frames, graphics or watermark."""
+Follow the requested medium, composition, art direction and visual identity. Do not invent
+branding or labels. Leave the specified space for any typography added during editing.
+Do not add overlay text or watermarks."""
     result = ask(log, prompt).strip("'\"‘’\x60 ")
     src = Path(result).resolve()
     home = Path(os.environ.get("CODEX_HOME", Path.home() / ".codex"))

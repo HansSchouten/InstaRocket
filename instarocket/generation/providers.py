@@ -10,7 +10,7 @@ from urllib.parse import urlparse
 import requests
 from PIL import Image
 
-HEADERS = {"User-Agent": "InstaRocket/0.1 (personal travel video montage)"}
+HEADERS = {"User-Agent": "InstaRocket/0.1 (video production)"}
 COMMONS = "https://commons.wikimedia.org/w/api.php"
 OPENVERSE = "https://api.openverse.org/v1/images/"
 MAX_BYTES = 24 * 1024**2
@@ -146,16 +146,17 @@ def openverse(query):
         }
 
 
-def rank(photo, query):
+def rank(photo, query, frame):
     w, h = photo["width"], photo["height"]
     title = photo["title"].lower().replace("_", " ")
     matches = sum(word in title for word in query.lower().split())
+    sx, sy = w / frame[0], h / frame[1]
+    crop = min(sx, sy) / max(sx, sy) if sx and sy else 0
     return (
         matches * 0.55
-        + min(1.0, h / 1800)
-        + min(1.4, h / max(1, w))
+        + min(1.0, sx, sy)
+        + crop
         + 0.4 * (photo["license"] == "CC0")
-        - 2 * ("panorama" in title)
     )
 
 
@@ -170,7 +171,7 @@ def download(photo, path):
             blob.write(chunk)
     blob.seek(0)
     with Image.open(blob, formats=("JPEG", "PNG", "WEBP")) as img:
-        if img.width * img.height > 55_000_000 or min(img.size) < 490 or img.height < 670:
+        if img.width * img.height > 55_000_000 or min(img.size) < 128:
             raise ValueError("Ongeschikte resolutie")
         img.verify()
     path.write_bytes(blob.getvalue())

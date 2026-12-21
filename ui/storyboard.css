@@ -1,0 +1,158 @@
+/* Keep the scene list and the save actions visible while editing a long script. */
+#ir #modal:has(#storyboard) {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  width: min(1000px, 94vw);
+  max-height: 90dvh;
+  height: 756px;
+  padding: 0;
+  overflow: hidden;
+}
+#ir #modal:has(#storyboard) > .heading {
+  position: static;
+  min-height: 0;
+  padding: 16px 24px 4px;
+  margin: 0;
+  border: none;
+}
+#ir #modal:has(#storyboard) > .heading h2 {
+  display: block;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+#ir #modal:has(#storyboard) > .foot {
+  border-top: 1px solid var(--line);
+  padding: 15px 24px;
+}
+#storyboard {
+  display: grid;
+  grid-template-columns: 280px minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr);
+  min-height: 0;
+}
+#storyboard .storyMeta {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 4px 16px;
+  padding: 0 24px 16px;
+  border-bottom: 1px solid var(--line);
+  color: var(--dim);
+  font-size: 13px;
+}
+#storyboard .storySteps,
+#storyboard .storyPane {
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+#storyboard .storySteps {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 14px;
+  border-right: 1px solid var(--line);
+  background: #17181d;
+}
+#ir #modal #storyboard .sceneStep {
+  flex: none;
+}
+#storyboard .storyExcerpt:not(:empty) {
+  display: block;
+  margin-top: 5px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: 12px;
+  font-weight: 400;
+  color: #b4b5c2;
+}
+#ir #modal #storyboard .sceneStep:last-child {
+  margin-top: auto;
+}
+#storyboard .storyPane {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding: 22px 26px;
+}
+#ir #storyboard .storyPane h3 {
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+#ir #storyboard label {
+  margin-bottom: 6px;
+}
+#ir #storyboard textarea {
+  line-height: 1.5;
+  field-sizing: content;
+  min-height: 64px;
+  max-height: 42dvh;
+}
+#ir #storyboard #storyCaption {
+  min-height: 224px;
+}
+#ir #storyboard textarea[readonly] {
+  color: var(--dim);
+  background: #17181d;
+}
+#ir #storyboard .storyQuiet,
+#ir #storyboard .storyNote,
+#ir #storyboard summary {
+  color: var(--dim);
+  font-size: 13px;
+}
+#ir #storyboard .storyQuiet {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+#ir #storyboard summary:hover {
+  color: var(--ink);
+}
+#ir #storyboard details[open] summary {
+  margin-bottom: 10px;
+}
+#ir #modal label.storyExtra {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 10px 0 0;
+}
+#ir #modal .storyExtra input {
+  width: 66px;
+  min-height: 34px;
+  padding: 6px 8px;
+}
+@media (max-width: 740px) {
+  #storyboard {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto auto minmax(0, 1fr);
+  }
+  #storyboard .storySteps {
+    flex-direction: row;
+    overflow-x: auto;
+    border: 0;
+    border-bottom: 1px solid var(--line);
+    padding: 8px;
+  }
+  #ir #storyboard .storyExcerpt:not(:empty) {
+    display: none;
+  }
+  #storyboard .storyPane,
+  #ir #modal:has(#storyboard) > .foot {
+    padding: 14px;
+    gap: 10px;
+  }
+  #ir #modal:has(#storyboard) > .heading,
+  #storyboard .storyMeta {
+    padding-inline: 14px;
+  }
+  #ir #modal:has(#storyboard) > .foot button {
+    padding-inline: 8px;
+    font-size: 13px;
+  }
+}

@@ -70,8 +70,22 @@ function createPlanner({
   const capital = (value) => value[0].toUpperCase() + value.slice(1);
   const fullDate = (date) => capital(format(date, { dateStyle: "full" }));
   const shortDate = (date) => format(date, { day: "numeric", month: "short" });
-  const postsOn = (date) =>
-    space().posts.filter((p) => (p.when || p.planned_date || "").slice(0, 10) === date);
+  let indexedPosts;
+  const dates = new Map();
+  function postsOn(date) {
+    const { posts } = space();
+    if (posts !== indexedPosts) {
+      indexedPosts = posts;
+      dates.clear();
+      for (const post of posts) {
+        const key = (post.when || post.planned_date || "").slice(0, 10);
+        if (!key) continue;
+        if (!dates.has(key)) dates.set(key, []);
+        dates.get(key).push(post);
+      }
+    }
+    return dates.get(date) || [];
+  }
   const color = (id) => colors[space().groups.findIndex((g) => g.id === id) % colors.length] || colors[0];
   const dot = (id) => `<span class="dot" style="background:${color(id)}"></span>`;
   const symbols = { concept: "pen", ingepland: "clock", geplaatst: "check" };

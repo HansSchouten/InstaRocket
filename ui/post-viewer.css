@@ -1,0 +1,172 @@
+.st-key-postViewer {
+  font-family: "Inter", "Segoe UI", sans-serif;
+  font-variant-numeric: tabular-nums;
+}
+.st-key-postViewer video:not(:fullscreen) {
+  width: auto;
+  max-width: 100%;
+  max-height: min(74dvh, calc(100dvh - 9rem));
+  margin-inline: auto;
+  object-fit: contain;
+  background: #090a0d;
+  border-radius: 14px;
+  box-shadow: 0 0 0 1px #ffffff12, 0 8px 24px #0003;
+}
+.st-key-postHeader {
+  border-bottom: 1px solid #ffffff15;
+  padding-bottom: 15px;
+}
+.postAuthor {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  overflow-wrap: anywhere;
+}
+.postAvatar {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  background: #ffce9d;
+  color: #432510;
+  font-weight: 700;
+  border-radius: 50%;
+}
+.irPublication svg {
+  width: 22px;
+  fill: none;
+  stroke: currentColor;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+  stroke-width: 1.8;
+}
+.postAuthor strong,
+.postAuthor small {
+  display: block;
+  line-height: 1.4;
+}
+.postAuthor strong {
+  font-size: 15px;
+  font-weight: 650;
+}
+.postAuthor small {
+  color: #a1a2ae;
+  font-size: 13px;
+}
+.st-key-postHeader [data-testid="stPopoverButton"] {
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  color: #d7d8e0;
+}
+.st-key-postHeader [data-testid="stPopoverButton"]:hover {
+  background: #ffffff0f;
+  color: white;
+}
+.st-key-postActions button[kind="tertiary"] {
+  justify-content: flex-start;
+  padding: 8px 10px;
+  border-radius: 8px;
+}
+.st-key-postActions button[kind="tertiary"]:hover {
+  color: white;
+  background: #ffffff0c;
+}
+.st-key-postActions .st-key-removeViewedPost {
+  margin-top: 5px;
+  padding-top: 5px;
+  border-top: 1px solid #ffffff17;
+}
+.st-key-postActions .st-key-removeViewedPost button[kind="tertiary"] {
+  color: #ff947b;
+}
+.irPublication {
+  display: flex;
+  flex-direction: column;
+  max-height: min(54dvh, 390px);
+  color: #eeeef2;
+  font: 15px/1.52 "Inter", "Segoe UI", sans-serif;
+}
+.irPublication.portrait {
+  height: clamp(235px, 74dvh - 74px, 513px);
+  max-height: none;
+}
+.irPublication .publicationText {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 0 10px 12px 0;
+  overflow-wrap: anywhere;
+  scrollbar-width: thin;
+  scrollbar-color: #383941 transparent;
+}
+.irPublication .publicationCaption p {
+  margin: 0;
+  font: inherit;
+  white-space: pre-wrap;
+}
+.irPublication .publicationCaption p + p {
+  margin-top: 12px;
+}
+.irPublication .publicationTags,
+.irPublication .publicationCredits {
+  white-space: pre-wrap;
+}
+.irPublication .publicationTags:not(:empty) {
+  color: #a6c9f8;
+  margin-top: 16px;
+}
+.irPublication details {
+  margin-top: 18px;
+  color: #a1a2ae;
+  font-size: 13px;
+}
+.irPublication summary {
+  cursor: pointer;
+  width: fit-content;
+}
+.irPublication .publicationCredits {
+  margin: 10px 0;
+  line-height: 1.6;
+}
+.irPublication .publicationTools {
+  flex: none;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  padding-top: 10px;
+  border-top: 1px solid #ffffff15;
+  color: #9698a5;
+  font-size: 13px;
+}
+.irPublication button {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  gap: 7px;
+  padding: 5px 0;
+  color: #c1c2cd;
+  border: 0;
+  background: none;
+  cursor: pointer;
+  font: inherit;
+}
+.irPublication button:hover,
+.irPublication summary:hover {
+  color: white;
+}
+.irPublication svg {
+  width: 16px;
+}
+@media (max-width: 640px) {
+  .st-key-postViewer video:not(:fullscreen) {
+    max-height: 52dvh;
+  }
+  .irPublication.portrait {
+    height: auto;
+    max-height: 66dvh;
+  }
+}

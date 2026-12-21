@@ -4,93 +4,17 @@ import json
 import tempfile
 from pathlib import Path
 
-from PIL import Image, ImageDraw, ImageFont
-
 from instarocket.storage import save
 
+from .layers import digits, graphic, overlay, scene_spec
 from .sound import score
 from .video import FPS, H, W, frame_cuts, run, validate_dimensions
-
-CREAM = "#fff8e9"
-
-
-def font(size, serif=False):
-    for name in (
-        ["GeorgiaPro-Regular.ttf", "georgia.ttf", "DejaVuSerif.ttf"]
-        if serif
-        else ["segoeuisb.ttf", "arialbd.ttf", "DejaVuSans.ttf"]
-    ):
-        try:
-            return ImageFont.truetype(name, size)
-        except OSError:
-            pass
-    return ImageFont.load_default(size=size)
-
-
-def fit(draw, text, size, width, serif=False, *, scale=1):
-    size = round(size * scale)
-    while size > 1:
-        f = font(size, serif)
-        if draw.textlength(text, font=f) <= width:
-            return f
-        size -= max(1, round(2 * scale))
-    raise ValueError(f"Titel te lang voor het beeld: {text}")
-
-
-def titles(path, scene, count, duration, width=W, height=H):
-    cover = scene["id"] == 1
-    layer = Image.new("RGBA", (width, height))
-    d = ImageDraw.Draw(layer)
-    # Keep the title baseline in the lower third. Scale the label, fonts and
-    # line spacing together so the block stays compact on wide canvases.
-    scale = min(width / W, height / 1350)
-
-    def baseline(y):
-        return round(1320 * height / H + (y - 1320) * scale)
-
-    # A smooth veil keeps the letters readable on snow, daylight and night shots.
-    start = round(690 * height / H)
-    for y in range(start, height):
-        u = min(1, (y - start) / (710 * height / H))
-        opacity = round((178 if cover else 193) * u * u * (3 - 2 * u))
-        d.line((0, y, width, y), fill=(5, 12, 22, opacity))
-    center = width // 2 if cover else round(82 * width / W)
-
-    def text(content, y, size, serif=False, colour=CREAM):
-        limit = (890 if cover else 825) * width / W
-        f = fit(d, content, size, limit, serif, scale=scale)
-        anchor = "ms" if cover else "ls"
-        y = baseline(y)
-        d.text((center, y + round(4 * scale)), content, font=f, fill=(8, 8, 18, 85), anchor=anchor)
-        d.text((center, y), content, font=f, fill=colour, anchor=anchor)
-
-    if cover:
-        text(scene["title"], 1324, 240, True)
-        text(scene["line"], 1450, 49)
-        tag = "  ".join(str(duration)) + "    S E C O N D E N"
-        f = font(round(27 * scale))
-        x = round((width - d.textlength(tag, font=f) - 48 * scale) / 2)
-        d.ellipse((x, baseline(1050), x + round(28 * scale), baseline(1078)), fill="#ff593d")
-        d.text((x + round(49 * scale), baseline(1065)), tag, anchor="lm", font=f, fill=CREAM)
-    else:
-        x = center + round(scale)
-        d.ellipse((x, baseline(1140), x + round(30 * scale), baseline(1170)), fill="#ff593d")
-        d.text(
-            (center + round(53 * scale), baseline(1155)),
-            f"{scene['id']:02}    /    {count:02}",
-            anchor="lm",
-            font=font(round(32 * scale)),
-            fill=CREAM,
-        )
-        text(scene["title"], 1320, 133, True)
-        text(scene["line"], 1425, 49)
-    layer.save(path)
 
 
 def camera(scene, frames, width=W, height=H):
     # Crop around the selected focal point, then move in 4:4:4 at 3x output resolution.
-    x, y = [max(0.0, min(1.0, scene[k] / 100)) for k in ("focus_x", "focus_y")]
-    i = scene["id"] - 1
+    x, y = [max(0.0, min(1.0, scene.get(k, 50) / 100)) for k in ("focus_x", "focus_y")]
+    i = scene["uid"] - 1
     u = f"on/{frames - 1}"
     p = f"(0.55*{u}+0.45*(1-cos(PI*{u}))/2)"
     z = [
@@ -112,28 +36,38 @@ def camera(scene, frames, width=W, height=H):
         f"x='clip(iw*{x}-ow/2,0,iw-ow)':y='clip(ih*{y}-oh/2,0,ih-oh)',"
         f"scale={3 * width}:{3 * height}:flags=bicubic,format=yuv444p,"
         f"zoompan=z='{z}':x='(iw-iw/zoom)*({fx})':y='(ih-ih/zoom)*({fy})':"
-        f"d={frames}:s={width}x{height}:fps={FPS},setsar=1,eq=saturation=1.07:contrast=1.028"
+        f"d={frames}:s={width}x{height}:fps={FPS},setsar=1"
     )
 
 
-def composition(root, work, scenes, duration, music, width=W, height=H, *, artwork=None):
-    validate_dimensions(width, height)
-    count = len(scenes)
-    cuts = frame_cuts(scenes, duration)
-    graph, inputs, plan = [], [], []
-    overlap = 10
-    rise = round(52 * height / H)
-    for i, scene in enumerate(scenes):
-        frames = cuts[i + 1] - cuts[i] + (overlap if i < count - 1 else 0)
+def video_chunk(root, work, scenes, cuts, indices, width, height, specs, plan):
+    """Keep FFmpeg's input count, filter memory and command line bounded."""
+    # Reuse the preceding shot as pre-roll when a dissolve crosses a batch boundary.
+    # The trim at the end removes it so the overlap never changes the timeline.
+    start_frame = cuts[indices.start]
+    if indices.start and specs[indices.start]["transition"] != "cut":
+        indices = range(indices.start - 1, indices.stop)
+    graph, inputs, counters = [], [], []
+    for j, i in enumerate(indices):
+        scene = scenes[i]
+        length = cuts[i + 1] - cuts[i]
+        overlap = 0
+        if i + 1 < indices.stop and specs[i + 1]["transition"] != "cut":
+            overlap = min(10, length // 4, (cuts[i + 2] - cuts[i + 1]) // 4)
+        frames = length + overlap
         layer = work / f"{i:02}.png"
-        if artwork:
-            artwork.layer(i).save(layer)
-            src = artwork.background(i, work)
-            shot = artwork.camera(i)
-        else:
-            titles(layer, scene, count, duration, width, height)
-            src = root / "assets" / scene["photo"]["file"]
-            shot = scene
+        photo = scene.get("photo")
+        src = root / "assets" / photo["file"] if photo else None
+        row = scene | {
+            "uid": scene.get("uid", i + 1),
+            "frames": length,
+            "file": photo["file"] if photo else None,
+        }
+        title, countdown = overlay(specs[i], row, width, height, src is not None)
+        title.save(layer)
+        if src is None:
+            src = work / f"base-{i}.png"
+            graphic((width, height), specs[i].get("palette")).save(src)
         inputs += [
             "-threads",
             "1",
@@ -150,108 +84,112 @@ def composition(root, work, scenes, duration, music, width=W, height=H, *, artwo
             "-i",
             layer,
         ]
-        start = 0 if i == 0 else 0.19
-        end = (cuts[i + 1] - cuts[i]) / FPS - 0.30
-        fade = f",fade=t=in:st={start}:d=0.36:alpha=1,fade=t=out:st={end}:d=0.33:alpha=1"
-        movement = f"{rise}*pow(clip(1-(t-{start})/0.55,0,1),3)"
-        if artwork:
-            # The first frame doubles as the poster. Keep the masthead and photo
-            # mat visible between shots, then transition the entire composition.
-            fade = ""
-            movement = "0" if i == 0 else f"{rise}*pow(clip(1-t/0.48,0,1),3)"
-        countdown = artwork and artwork.countdown(i)
-        target = "dialbase" if countdown else f"v{i}"
+        target = f"dialbase{i}" if countdown else f"v{i}"
         graph += [
-            f"[{2 * i}:v]{camera(shot, frames, width, height)}[cam{i}]",
-            f"[{2 * i + 1}:v]format=rgba{fade}[txt{i}]",
+            f"[{2 * j}:v]{camera(row, frames, width, height)}[cam{i}]",
+            f"[{2 * j + 1}:v]format=rgba[txt{i}]",
             (
-                f"[cam{i}][txt{i}]overlay=shortest=1:x=0:y='{movement}':"
+                f"[cam{i}][txt{i}]overlay=shortest=1:"
                 f"format=yuv444,format=yuv444p,settb=1/{FPS},setpts=N,fps={FPS}[{target}]"
             ),
         ]
         if countdown:
-            graph.extend(artwork.counter_filters(2 * count + 1, (cuts[i + 1] - cuts[i]) / FPS, FPS))
-        transition = ["fade", "fade", "smoothup", "fade", "hblur", "smoothleft", "fade", "fade"][
-            i % 8
-        ]
-        if artwork:
-            transition = "fade"
-        if i:
-            prev = "v0" if i == 1 else f"cut{i - 1}"
-            graph.append(
-                f"[{prev}][v{i}]xfade=transition={transition}:duration={overlap / FPS:.7f}:"
-                f"offset={cuts[i] / FPS:.7f}[cut{i}]"
-            )
+            channel = 2 * len(indices) + len(counters)
+            # Keep one tiny PNG per second. Trim after conversion to the timeline rate
+            # so a fractional first second also counts down at the right boundary.
+            count = (length + FPS - 1) // FPS
+            for n in range(count):
+                digits(width, height, str(count - n)).save(work / f"counter-{i}-{n}.png")
+            counters.append(work / f"counter-{i}-%d.png")
+            graph += [
+                f"[{channel}:v]fps={FPS},trim=start_frame={count * FPS - length},"
+                f"setpts=PTS-STARTPTS[digits{i}]",
+                f"[dialbase{i}][digits{i}]overlay=x=(W-w)/2:y=H*0.377-h/2:"
+                f"format=yuv444,format=yuv444p,settb=1/{FPS},setpts=N,fps={FPS}[v{i}]",
+            ]
+        transition = specs[i]["transition"] if i else "open"
+        if j:
+            prev = f"v{i - 1}" if j == 1 else f"cut{i - 1}"
+            if transition == "cut":
+                # A following xfade requires an explicit constant rate after concat.
+                join = f"concat=n=2:v=1:a=0,fps={FPS}"
+            else:
+                offset = cuts[i] - cuts[indices.start]
+                join = (
+                    f"xfade=transition={transition}:duration={previous_overlap / FPS:.7f}:"
+                    f"offset={offset / FPS:.7f}"
+                )
+            graph.append(f"[{prev}][v{i}]{join}[cut{i}]")
+        previous_overlap = overlap
+        if cuts[i] < start_frame:
+            continue
         plan.append(
             {
                 "frame": cuts[i],
-                "frames": cuts[i + 1] - cuts[i],
+                "uid": row["uid"],
+                "frames": length,
                 "motion": scene.get("motion", "auto"),
                 "seconds": round(cuts[i] / FPS, 3),
-                "transition": transition if i else "open",
+                "transition": transition,
                 "title": scene["title"],
                 "line": scene["line"],
                 "source": scene["source"],
-                "file": scene["photo"]["file"],
+                "file": row["file"],
                 **({"text_position": scene["text_position"]} if scene.get("text_position") else {}),
             }
         )
+    video = f"v{indices.start}" if len(indices) == 1 else f"cut{indices.stop - 1}"
+    total = cuts[indices.stop] - start_frame
+    skip = start_frame - cuts[indices.start]
     graph.append(
-        f"[cut{count - 1}]tpad=stop_mode=clone:stop_duration=0.2,trim=end_frame={duration * FPS},"
-        f"fade=t=out:st={duration - 0.37}:d=0.37,format=yuv420p[out]"
+        f"[{video}]tpad=stop_mode=clone:stop_duration=0.2,"
+        f"trim=start_frame={skip}:end_frame={skip + total},setpts=PTS-STARTPTS"
+        ",format=yuv420p[out]"
     )
-    inputs += ["-stream_loop", "-1", "-i", music]
-    if artwork and artwork.countdown(1):
-        inputs.extend(artwork.counter_input(work, (cuts[2] - cuts[1]) / FPS))
-    # Keep the last spoken word audible. Each narration ends at least 0.1 s
-    # before the cut and the voice mixer fades its music bed separately.
-    fade = 0.10 if scenes[-1].get("narration", "").strip() else 0.55
-    graph.append(
-        f"[{count * 2}:a]atrim=duration={duration},asetpts=PTS-STARTPTS,"
-        f"aresample=48000,afade=t=out:st={duration - fade}:d={fade}[aud]"
-    )
+    for pattern in counters:
+        inputs += ["-threads", 1, "-framerate", 1, "-i", pattern]
     filters = work / "montage.ffscript"
     filters.write_text(";\n".join(graph), encoding="ascii")
-    save(root / "montage.json", plan)
-    return [
-        "ffmpeg",
-        "-v",
-        "error",
-        "-nostdin",
-        "-y",
-        "-filter_complex_threads",
-        "4",
-        *inputs,
-        "-filter_complex_script",
-        filters,
-        "-map",
-        "[out]",
-        "-map",
-        "[aud]",
-        "-t",
-        duration,
-        "-c:v",
-        "libx264",
-        "-threads",
-        "6",
-        "-crf",
-        "17",
-        "-preset",
-        "veryfast",
-        "-pix_fmt",
-        "yuv420p",
-        "-c:a",
-        "aac",
-        "-ac",
-        "2",
-        "-b:a",
-        "192k",
-        "-ar",
-        "48000",
-        "-movflags",
-        "+faststart",
-        work / "reel.mp4",
+    target = work / f"part-{start_frame}.mp4"
+    run(
+        "ffmpeg", "-v", "error", "-nostdin", "-y", "-filter_complex_threads", 4,
+        *inputs, "-filter_complex_script", filters, "-map", "[out]",
+        # After setpts FFmpeg can inherit the still image input's 25 fps.
+        "-r", FPS, "-c:v", "libx264", "-threads", 6, "-crf", 17, "-preset", "veryfast",
+        "-pix_fmt", "yuv420p", target, timeout=max(600, 15 * total / FPS),
+    )
+    return f"file {target.name}\nduration {total / FPS:.9f}\n"
+
+
+def composition(root, work, scenes, duration, music, width, height, specs):
+    cuts = frame_cuts(scenes, duration)
+    specs = [
+        scene_spec(specs, scene.get("uid", i + 1))
+        for i, scene in enumerate(scenes)
     ]
+    plan, parts = [], []
+    batch = 12
+    for start in range(0, len(scenes), batch):
+        indices = range(start, min(start + batch, len(scenes)))
+        parts.append(
+            video_chunk(root, work, scenes, cuts, indices, width, height, specs, plan)
+        )
+    save(root / "montage.json", plan)
+    playlist = work / "video.ffconcat"
+    playlist.write_text("".join(parts), encoding="ascii")
+    # Encode audio once for the full timeline, avoiding gaps at chunk boundaries.
+    last = (cuts[-1] - cuts[-2]) / FPS
+    spoken = scenes[-1].get("narration", "").strip()
+    fade = min(0.10, last / 16) if spoken else min(duration / 3, 0.55)
+    run(
+        "ffmpeg", "-v", "error", "-nostdin", "-y", "-f", "concat", "-i", playlist,
+        "-stream_loop", -1, "-t", duration, "-i", music,
+        "-map", "0:v", "-map", "1:a:0", "-c:v", "copy",
+        "-af", f"atrim=duration={duration},asetpts=PTS-STARTPTS,aresample=48000,"
+        f"afade=t=out:st={duration - fade}:d={fade}",
+        "-c:a", "aac", "-ac", 2, "-b:a", "192k", "-ar", 48000,
+        "-movflags", "+faststart", work / "reel.mp4", timeout=max(600, 2 * duration),
+    )
 
 
 def verify(video, duration, width=W, height=H):
@@ -277,79 +215,69 @@ def verify(video, duration, width=W, height=H):
             v["r_frame_rate"],
             int(v["nb_frames"]),
         )
-        != ("h264", width, height, "yuv420p", "30/1", FPS * duration)
+        != ("h264", width, height, "yuv420p", f"{FPS}/1", round(FPS * duration))
         or a["codec_name"] != "aac"
         or any(abs(float(s["duration"]) - duration) > 0.045 for s in (v, a))
     ):
         raise RuntimeError(f"MP4 wijkt af van het project: {metadata}")
-    run("ffmpeg", "-v", "error", "-xerror", "-i", video, "-f", "null", "-")
+    run(
+        "ffmpeg", "-v", "error", "-xerror", "-i", video, "-f", "null", "-",
+        timeout=max(600, 2 * duration),
+    )
     return metadata
 
 
-def render(log, project, board, scenes):
-    from instarocket.faunamap.artwork import Artwork, bird_mix, silence
-    from instarocket.faunamap.formats import LENGTHS, PHOTO
-
-    root, duration = log.root, project["duration"]
+def render(log, project, board, scenes, *, post_root=None):
+    root = log.root
+    post_root = (post_root or root).resolve()
+    duration = project["duration"]
+    if scenes and all("frames" in row for row in scenes):
+        duration = sum(row["frames"] for row in scenes) / FPS
+        project = project | {"duration": duration}
     width, height = validate_dimensions(project.get("width", W), project.get("height", H))
-    template = (project.get("blueprint") or {}).get("format")
-    artwork = None
-    if template in LENGTHS:
-        artwork = Artwork(root, project, board, scenes, width, height)
-        if artwork.call and scenes[1].get("narration", "").strip():
-            # A local rewrite can supply a spoken clue. A field recording has
-            # priority during the listening slot, even in an older saved draft.
-            scenes = list(scenes)
-            scenes[1] = {**scenes[1], "narration": ""}
-            log.event("reserved_for_bird_call", scene=2)
+    specs = (project.get("blueprint") or {}).get("scenes")
     with tempfile.TemporaryDirectory(dir=root, prefix="render-") as temp:
         work = Path(temp)
         with log.track("Muziek en geluidsritme"):
-            if project["music"]:
-                music = Path(project["music"])
-            elif template == PHOTO and not project.get("voice"):
+            # Keep the music between 60 and 160 BPM for both short cuts and long takes.
+            phrases = max(1, round(duration / 8), min(len(scenes), round(duration / 3)))
+            if project.get("music"):
+                music = (post_root / project["music"]).resolve()
+                if not music.is_relative_to(post_root) or not music.is_file():
+                    raise ValueError("Het muziekbestand ontbreekt in de map van deze post.")
+            elif board["mood"] == "silent":
                 music = work / "silence.wav"
-                silence(music, duration)
+                run(
+                    "ffmpeg", "-v", "error", "-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo",
+                    "-t", duration, "-c:a", "pcm_s16le", music,
+                )
             else:
                 music = work / "score.wav"
-                score(music, duration, len(scenes), board["mood"])
+                score(music, duration, phrases, board["mood"])
             log.event(
                 "music",
                 mood=board["mood"],
-                custom=bool(project["music"]),
-                bpm=480 * len(scenes) / duration,
+                custom=bool(project.get("music")),
+                bpm=480 * phrases / duration,
             )
         if any(s.get("narration", "").strip() for s in scenes):
             from instarocket.voice.synthesis import mix_voiceover
 
-            music = mix_voiceover(log, project, scenes, music, work)
-        if artwork and artwork.call:
-            with log.track("Vogelgeluid in de luisterronde"):
-                cuts = frame_cuts(scenes, duration)
-                music = bird_mix(
-                    root / "bird-call.wav", music, work, duration, cuts[1] / FPS, cuts[2] / FPS
-                )
-                log.event(
-                    "bird_call",
-                    file="bird-call.wav",
-                    scene=2,
-                    start=cuts[1] / FPS,
-                    end=cuts[2] / FPS,
-                )
-        with log.track("Camerabewegingen, typografie en MP4"):
-            command = composition(
-                root, work, scenes, duration, music, width, height, artwork=artwork
+            music = mix_voiceover(
+                log, project, scenes, music, work, cache=post_root / "voiceovers"
             )
-            run(*command)
+        with log.track("Camerabewegingen, typografie en MP4"):
+            composition(root, work, scenes, duration, music, width, height, specs)
         with log.track("Controle van beeld, geluid en cover"):
             video = work / "reel.mp4"
             save(log.debug / "ffprobe.json", verify(video, duration, width, height))
+            first = scenes[0].get("frames", duration * FPS / len(scenes)) / FPS
             run(
                 "ffmpeg",
                 "-v",
                 "error",
                 "-ss",
-                "1.45",
+                min(1.45, first / 2),
                 "-i",
                 video,
                 "-frames:v",

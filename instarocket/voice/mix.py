@@ -38,7 +38,7 @@ def _spoken_range(path, index):
     return start, stop, rate
 
 
-def _speech(path, index, available):
+def _speech(path, index, available, tail):
     start, stop, rate = _spoken_range(path, index)
     seconds = (stop - start) / rate
     ratio = seconds * RATE / available
@@ -70,7 +70,7 @@ def _speech(path, index, available):
     signal = np.frombuffer(raw, dtype="<f4").copy()
     if not signal.size:
         raise ValueError(f"Geen hoorbare spraak in scène {index:02}. Controleer de tekst.")
-    if len(signal) > available + TAIL - round(0.1 * RATE):
+    if len(signal) > available + tail // 3:
         raise ValueError(f"Kort de laatste woorden van scène {index:02} iets in.")
     _level(signal, target=0.16, peak=0.78)
     edge = min(round(0.006 * RATE), len(signal) // 2)
@@ -101,8 +101,10 @@ def mix_audio(duration, scenes, paths, music, work):
     for index, (left, right, path) in enumerate(zip(cuts[:-1], cuts[1:], paths, strict=True), 1):
         if path is None:
             continue
-        start = left + LEAD
-        clip = _speech(path, index, right - TAIL - start)
+        # Preserve space for a spoken word even on very short shots.
+        start = left + min(LEAD, (right - left) // 12)
+        tail = min(TAIL, (right - left) // 10)
+        clip = _speech(path, index, right - tail - start, tail)
         end = start + len(clip)
         voice[start:end] = clip
         _duck(envelope, start, end)
@@ -130,9 +132,10 @@ def mix_audio(duration, scenes, paths, music, work):
     decoded = np.frombuffer(raw, dtype="<f4").reshape(-1, 2)
     stereo = np.zeros((total, 2), dtype=np.float32)
     stereo[: len(decoded)] = decoded[:total]
+    del raw, decoded
     _level(stereo, target=0.10, peak=0.72)
     if paths[-1] is not None:
-        fade = round(0.55 * RATE)
+        fade = min(total, round(0.55 * RATE))
         envelope[-fade:] *= np.linspace(1, 0, fade)
     stereo *= envelope[:, None]
     stereo += voice[:, None]
@@ -142,5 +145,6 @@ def mix_audio(duration, scenes, paths, music, work):
     target = work / "voice-mix.wav"
     with wave.open(str(target), "wb") as wav:
         wav.setparams((2, 2, RATE, total, "NONE", ""))
-        wav.writeframes(np.rint(stereo * 32767).astype("<i2").tobytes())
+        for start in range(0, total, RATE):
+            wav.writeframesraw(np.rint(stereo[start : start + RATE] * 32767).astype("<i2").tobytes())
     return target

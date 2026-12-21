@@ -1,26 +1,24 @@
-"""Local organisation of posts. Media directories keep their stable production ids."""
+"""Indexed project metadata. Production files are opened only for a selected post."""
 
 import json
-import re
+import math
 import uuid
-from collections import Counter, defaultdict
-from copy import deepcopy
+from contextlib import contextmanager
 from datetime import UTC, datetime
+from functools import cached_property
 
+from instarocket.projects import name_project, project, projects
 from instarocket.rendering.video import FPS, validate_dimensions
-from instarocket.storage import digest, load, save, stamp
+from instarocket.storage import digest, load, stamp
 from instarocket.voice.catalog import DEFAULT_PIPER
 from instarocket.voice.synthesis import check_voice
 
 from . import planner, trash
-from .editor import Studio
+from .blueprint import make_blueprint, materialize, scene_source
+from .editor import BASE_FILES, Studio, contact_image
 
+DEFAULT_MODEL = "gpt-6.3-astra"
 STATUSES = ("concept", "ingepland", "geplaatst")
-INITIAL_PROJECTS = {
-    "falcotravel": "FalcoTravel",
-    "faunamap": "FaunaMap",
-    "landrivals": "LandRivals",
-}
 GROUP_DEFAULTS = {
     "width": 1080,
     "height": 1920,
@@ -30,45 +28,8 @@ GROUP_DEFAULTS = {
 }
 
 
-def workspace_path(output):
-    return output / "studio" / "workspace.json"
-
-
-def new_group(key, project_id, name):
-    return {
-        "id": key,
-        "project_id": project_id,
-        "name": name,
-        "days": [],
-        "default_type": "",
-        "defaults": GROUP_DEFAULTS.copy(),
-    }
-
-
-def migrate(data):
-    """Keep the original folder ids and production ids. Only ownership changes."""
-    groups = {key: new_group(key, "falcotravel", name) for key, name in data["projects"].items()}
-    if not groups and (data["posts"] or data["types"]):
-        groups["first"] = new_group("first", "falcotravel", "Algemeen")
-    first = next(iter(groups), None)
-    usage = defaultdict(Counter)
-    for post in data["posts"].values():
-        if post.get("folder") not in groups:
-            post["folder"] = first
-        key = (post.get("blueprint") or {}).get("id")
-        if key in data["types"]:
-            usage[key][post["folder"]] += 1
-
-    # A reusable blueprint can be based on a post in a different group.
-    # Prefer the group that has actually used it, then the source post's group.
-    for key, bp in data["types"].items():
-        source = data["posts"].get(bp.get("source_post"), {})
-        folder = max(usage[key], key=usage[key].get, default=source.get("folder", first))
-        bp["folder"] = folder
-        current = groups[folder]["default_type"]
-        if not current or usage[key][folder] > usage[current][folder]:
-            groups[folder]["default_type"] = key
-    data.update(version=2, projects=INITIAL_PROJECTS.copy(), groups=groups)
+def encode(value):
+    return json.dumps(value, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
 
 
 def weekdays(values):
@@ -86,14 +47,12 @@ def label(value, limit=80):
     return text
 
 
-def settings(data, count=0):
+def settings(data):
     width, height = validate_dimensions(data.get("width", 1080), data.get("height", 1920))
     duration = data["duration"]
-    minimum = max(12, 2 * count)
-    if type(duration) is not int or not minimum <= duration <= 60:
-        raise ValueError(
-            f"Kies een duur van {minimum} tot 60 hele seconden. Elke scène duurt minimaal twee seconden."
-        )
+    if type(duration) not in (int, float) or not math.isfinite(duration) or duration < 9 / FPS:
+        raise ValueError("Kies een duur van minstens 0,3 seconden.")
+    duration = round(duration * FPS) / FPS
     return {
         "duration": duration,
         "width": width,
@@ -102,254 +61,255 @@ def settings(data, count=0):
     }
 
 
-def post_settings(data):
-    if data["mode"] not in ("web", "hybrid", "ai"):
+def post_settings(data, *, free=False):
+    mode = data["mode"]
+    if mode not in ("web", "hybrid", "ai", "graphic"):
         raise ValueError("Onbekende beeldbron.")
-    return settings(data) | {"mode": data["mode"]}
+    if free and mode == "graphic":
+        mode = GROUP_DEFAULTS["mode"]
+    return settings(data) | {"mode": mode}
 
 
-def resize_timing(weights, seconds):
-    """Proportional allocation with a two-second floor and exact rounded cut times."""
-    remaining = seconds * FPS
-    pending = dict(enumerate(weights))
-    result = [0] * len(weights)
-    while pending:
-        total = sum(pending.values())
-        short = [i for i, n in pending.items() if n * remaining < 60 * total]
-        if not short:
-            cut = 0
-            elapsed = 0
-            for i, n in pending.items():
-                elapsed += n
-                nxt = round(elapsed * remaining / total)
-                result[i] = nxt - cut
-                cut = nxt
-            break
-        for i in short:
-            result[i] = 60
-            remaining -= 60
-            del pending[i]
-    return result
-
-
-def selection(studio, version):
-    if version == "draft":
-        return studio.draft()
-    if version == "original":
-        return studio.defaults()
-    return load(studio.version(version) / "draft.json")
-
-
-def draft_info(draft):
+def draft_info(draft, studio, library):
     return [
-        {"title": s["title"], "frames": s["frames"], "motion": s["motion"]} for s in draft["scenes"]
+        {
+            "uid": s["uid"],
+            "title": s["title"],
+            "frames": s["frames"],
+            "motion": s["motion"],
+            "source": scene_source(studio, s, library.get(s["file"])),
+        }
+        for s in draft["scenes"]
     ]
 
 
+def register_cli(owner, key, settings_dict):
+    """CLI and Studio register their posts in the same catalogue."""
+    with owner.write() as db:
+        group = db.execute("SELECT id FROM post_types WHERE name='CLI'").fetchone()
+        folder = group["id"] if group else uuid.uuid4().hex
+        if not group:
+            db.execute("INSERT INTO post_types VALUES (?, 'CLI', '[]', '', ?)",
+                       (folder, encode(GROUP_DEFAULTS)))
+        settings_dict["folder"] = folder
+        prompt = settings_dict["prompt"]
+        db.execute("""INSERT INTO posts (id,folder,title,prompt,settings,created)
+                      VALUES (?,?,?,?,?,?)""",
+                   (key, folder, prompt.strip().splitlines()[0][:120], prompt,
+                    encode(post_settings(settings_dict)), stamp()))
+
+
+def refresh_post(owner, key):
+    """Update the index for this post only, after generation, rendering or a version change."""
+    root = owner.post_path(key)
+    stage, summary = "idea", {}
+    if (root / "storyboard.json").is_file() and (root / "project.json").is_file():
+        stage = "plan"
+    if all((root / filename).is_file() for filename in BASE_FILES):
+        stage = "ready"
+        studio = Studio(owner, key)
+        versions = [*studio.versions(), "original"]
+        final = studio.final_version()
+        version = final or versions[0]
+        chosen = studio.draft_for(version)
+        summary = dict(
+            version=version, versions=versions, final=final,
+            duration=sum(s["frames"] for s in chosen["scenes"]) / FPS,
+            count=len(chosen["scenes"]), voice=chosen.get("voice", ""),
+        )
+    with owner.write() as db:
+        db.execute("UPDATE posts SET stage=?,summary=? WHERE id=? AND deleted_at IS NULL",
+                   (stage, encode(summary), key))
+
+
+@contextmanager
+def _relocate():
+    """Compensate for a failed database commit when renaming media directories."""
+    moved = []
+
+    def move(source, target):
+        if target.exists():
+            raise ValueError(f"Deze postmap bestaat al: {target.name}")
+        if source.is_dir():
+            source.rename(target)
+            moved.append((source, target))
+
+    try:
+        yield move
+    except Exception:
+        for source, target in reversed(moved):
+            target.rename(source)
+        raise
+
+
 class Workspace:
-    """All updates are serialized by the dashboard job lock and saved atomically."""
+    """One short-lived view of one project; no historical media discovery."""
 
-    def __init__(self, output, ready, plans):
-        self.output = output
-        self.ready = set(ready)
-        self.plans = set(plans)
-        self.file = workspace_path(output)
-        changed = not self.file.exists()
-        if not changed:
-            raw = self.file.read_bytes()
-            self.data = json.loads(raw)
-            version = self.data.get("version", 1)
-            if version == 1:
-                # Preserve the exact bytes (including encoding and line endings) once.
-                backup = self.file.with_name("workspace.v1.json")
-                if not backup.is_file():
-                    with backup.open("xb") as stream:
-                        stream.write(raw)
-                migrate(self.data)
-                changed = True
-            elif version != 2:
-                raise ValueError("Deze versie van de werkruimte wordt niet ondersteund.")
-        else:
-            self.data = {
-                "version": 2,
-                "projects": INITIAL_PROJECTS.copy(),
-                "groups": {},
-                "posts": {},
-                "types": {},
-            }
-        self.projects = self.data["projects"]
+    def __init__(self, project_id=None):
+        self.projects = {k: item.name for k, item in projects().items()}
         self.default_project = next(iter(self.projects))
-        self.groups = self.data["groups"]
-        for group in self.groups.values():
-            group["defaults"] = GROUP_DEFAULTS | group.get("defaults", {})
-        self.posts = self.data["posts"]
-        self.types = self.data["types"]
-        for name in [*ready, *plans]:
-            if name in self.posts:
-                continue
-            root = output / name
-            cfg = load(root / "project.json")
-            board = load(root / "storyboard.json")
-            title = board.get("title", name)
-            if name in self.ready:
-                first = load(root / "montage.json")[0]
-                title = first.get("title") or title
-            folder = cfg.get("folder")
-            if folder not in self.groups:
-                folder = self._import_group()
-            self.posts[name] = {
-                "id": name,
-                "title": title,
-                "folder": folder,
-                "status": "concept",
-                "when": "",
-                "planned_date": "",
-                "prompt": cfg.get("prompt", ""),
-                "mode": cfg.get("mode", "hybrid"),
-                "blueprint": cfg.get("blueprint"),
-                "created": name,
-                **settings({"duration": 30, **cfg}),
+        self.owner = project(project_id if project_id is not None else self.default_project)
+        self.id = self.owner.id
+
+    @cached_property
+    def groups(self):
+        with self.owner.connect() as db:
+            return {
+                r["id"]: dict(r, project_id=self.id, days=json.loads(r["days"]),
+                              defaults=json.loads(r["defaults"]))
+                for r in db.execute("SELECT * FROM post_types ORDER BY rowid")
             }
-            changed = True
-        if changed:
-            self.commit()
 
-    def _import_group(self):
-        for key, group in self.groups.items():
-            if group["project_id"] == self.default_project:
-                return key
-        key = "first" if "first" not in self.groups else uuid.uuid4().hex
-        self.groups[key] = new_group(key, self.default_project, "Algemeen")
-        return key
+    @cached_property
+    def types(self):
+        with self.owner.connect() as db:
+            return {
+                r["id"]: dict(json.loads(r["design"]), id=r["id"], folder=r["folder"], name=r["name"])
+                for r in db.execute("SELECT * FROM blueprints ORDER BY rowid DESC")
+            }
 
-    def commit(self):
-        self.file.parent.mkdir(parents=True, exist_ok=True)
-        save(self.file, self.data)
-
-    def stage(self, key):
-        if key in self.ready:
-            return "ready"
-        if key in self.plans:
-            return "plan"
-        return "idea"
-
-    def project(self, key):
-        if not isinstance(key, str) or key not in self.projects:
-            raise ValueError("Kies een bestaand project.")
-        return key
-
-    def folder(self, key, project_id=None):
+    def folder(self, key):
         if not isinstance(key, str) or key not in self.groups:
-            raise ValueError("Kies een bestaand posttype.")
-        if project_id is not None and self.groups[key]["project_id"] != project_id:
             raise ValueError("Kies een posttype binnen dit project.")
         return key
 
-    def post(self, key, project_id=None, *, trashed=False):
-        if not isinstance(key, str) or key not in self.posts:
-            raise ValueError("Post niet gevonden.")
-        post = self.posts[key]
-        self.folder(post["folder"], project_id)
-        if bool(post.get("deleted_at")) != trashed:
-            if trashed:
-                raise ValueError("Deze post staat niet meer in de prullenbak.")
-            raise ValueError("Deze post staat in de prullenbak. Herstel de post om door te gaan.")
-        return post
+    def post(self, key, *, trashed=False):
+        self.owner.post_path(key)
+        with self.owner.connect() as db:
+            row = db.execute("SELECT * FROM posts WHERE id=?", (key,)).fetchone()
+        if not row or bool(row["deleted_at"]) != trashed:
+            raise ValueError("De post is niet beschikbaar binnen dit project.")
+        return dict(row, **json.loads(row["settings"]), when=row["scheduled"],
+                    blueprint=json.loads(row["blueprint"]) if row["blueprint"] else None)
 
-    def set_trashed(self, post, trashed):
-        # Keep the original id registered so discovery never reimports the media directory.
-        if trashed:
-            post["trash_targets"] = trash.media_ids(self.output, post["id"])
-            post["deleted_at"] = datetime.now(UTC).isoformat(timespec="microseconds")
-        else:
-            if trash.expired(post["deleted_at"]):
-                raise ValueError("De hersteltermijn van zeven dagen is verstreken.")
-            post.pop("trash_targets", None)
-            del post["deleted_at"]
-        self.commit()
-        return {"post": post["id"]}
+    def details(self, key):
+        post = self.post(key)
+        history = {}
+        if post["stage"] == "ready":
+            studio = Studio(self.owner, key)
+            for v in studio.versions():
+                ready = load(studio.version(v) / "ready.json")
+                history[v] = {k: ready.get(k, "") for k in ("prompt", "base_version")}
+        return {"id": key, "prompt": post["prompt"], "history": history}
+
+    def covers(self, keys):
+        if not isinstance(keys, list) or len(keys) > 24 or not all(isinstance(k, str) for k in keys):
+            raise ValueError("Ongeldige selectie van voorvertoningen.")
+        with self.owner.connect() as db:
+            selected = db.execute("""SELECT id, summary FROM posts WHERE stage='ready'
+                AND deleted_at IS NULL AND id IN (SELECT value FROM json_each(?))""",
+                (encode(keys),)).fetchall()
+        covers = {}
+        for row in selected:
+            root = self.owner.post_path(row["id"])
+            version = json.loads(row["summary"])["version"]
+            folder = root if version == "original" else root / "renders" / version
+            path = folder / "cover.jpg"
+            if path.resolve().is_relative_to(root) and path.is_file():
+                try:
+                    covers[row["id"]] = contact_image(path, small=True)
+                except OSError:
+                    continue
+        return covers
+
+    def set_trashed(self, key, trashed, jobs):
+        post = self.post(key, trashed=not trashed)
+        if not trashed and trash.expired(post["deleted_at"]):
+            raise ValueError("De hersteltermijn van zeven dagen is verstreken.")
+        transaction = jobs.removing_post(key, self.id) if trashed else self.owner.write()
+        with _relocate() as move, transaction as db:
+            at = datetime.now(UTC).isoformat(timespec="microseconds") if trashed else None
+            changed = db.execute("UPDATE posts SET deleted_at=? WHERE id=? AND deleted_at IS ?",
+                                 (at, key, post["deleted_at"]))
+            if not changed.rowcount:
+                raise ValueError("De post is intussen gewijzigd.")
+            if trashed:
+                db.execute("UPDATE project SET revision=revision+1")
+            move(self.owner.post_path(key, trashed=not trashed),
+                 self.owner.post_path(key, trashed=trashed))
+        return {"post": key}
 
     def project_name(self, cmd):
-        key = self.project(cmd["target_project"]) if cmd.get("target_project") else uuid.uuid4().hex
-        name = label(cmd["name"])
-        if any(v.casefold() == name.casefold() and k != key for k, v in self.projects.items()):
-            raise ValueError("Er bestaat al een project met die naam.")
-        self.projects[key] = name
-        self.commit()
-        return {"project_id": key}
+        key = cmd.get("target_project")
+        if key and key != self.id:
+            raise ValueError("Wissel eerst naar het project dat je wilt hernoemen.")
+        return {"project_id": name_project(label(cmd["name"]), key)}
 
     def group_name(self, cmd):
-        source = self.project(cmd.get("project_id"))
-        destination = self.project(cmd.get("destination") or source)
-        key = self.folder(cmd["folder"], source) if cmd.get("folder") else uuid.uuid4().hex
+        destination = project(cmd.get("destination") or self.id)
+        key = self.folder(cmd["folder"]) if cmd.get("folder") else uuid.uuid4().hex
         previous = self.groups.get(key, {})
         name = label(cmd["name"])
-        if any(
-            group["project_id"] == destination
-            and group["name"].casefold() == name.casefold()
-            and key != other
-            for other, group in self.groups.items()
-        ):
-            raise ValueError("Dit posttype bestaat al in het doelproject.")
         default = cmd.get("default_type", previous.get("default_type", ""))
-        if not isinstance(default, str) or (
-            default and self.types.get(default, {}).get("folder") != key
-        ):
+        if not isinstance(default, str) or (default and self.types.get(default, {}).get("folder") != key):
             raise ValueError("Kies een blueprint van dit posttype.")
         days = weekdays(cmd.get("days", previous.get("days", [])))
         defaults = cmd.get("defaults", {})
         if not isinstance(defaults, dict) or not defaults.keys() <= GROUP_DEFAULTS.keys():
             raise ValueError("Ongeldige voorkeuren voor dit posttype.")
-        preferences = post_settings(previous.get("defaults", GROUP_DEFAULTS) | defaults)
-        if destination != source:
-            planner.detach_folder(self._exceptions(source), key)
-        # Post and blueprint records point at the stable group id, so this single
-        # change moves them together without relocating media or editing snapshots.
-        self.groups[key] = new_group(key, destination, name) | {
-            "days": days,
-            "default_type": default,
-            "defaults": preferences,
-        }
-        self.commit()
-        return {"project_id": destination, "folder": key}
+        preferences = post_settings(previous.get("defaults", GROUP_DEFAULTS) | defaults, free=True)
+        with _relocate() as move, self.owner.write() as db:
+            target = "main"
+            if destination != self.owner:
+                db.execute("ATTACH DATABASE ? AS dest", (str(destination.database),))
+                target = "dest"
+            if db.execute(f"SELECT 1 FROM {target}.post_types WHERE name=? AND id!=?", (name, key)).fetchone():
+                raise ValueError("Dit posttype bestaat al in het doelproject.")
+            db.execute(f"""INSERT INTO {target}.post_types VALUES (?,?,?,?,?)
+                ON CONFLICT(id) DO UPDATE SET name=excluded.name, days=excluded.days,
+                default_type=excluded.default_type, defaults=excluded.defaults""",
+                (key, name, encode(days), default, encode(preferences)))
+            if target == "dest" and previous:
+                self._transfer(db, key, destination, move)
+        return {"project_id": destination.id, "folder": key}
+
+    def _transfer(self, db, folder, destination, move):
+        """An explicit move transfers both the records and their media."""
+        for row in db.execute("SELECT id,deleted_at FROM posts WHERE folder=?", (folder,)):
+            key, deleted = row["id"], bool(row["deleted_at"])
+            move(self.owner.post_path(key, trashed=deleted), destination.post_path(key, trashed=deleted))
+        for table, condition in (
+            ("blueprints", "folder=?"),
+            ("jobs", "project IN (SELECT id FROM main.posts WHERE folder=?)"),
+            ("posts", "folder=?"),
+        ):
+            db.execute(f"INSERT INTO dest.{table} SELECT * FROM main.{table} WHERE {condition}", (folder,))
+            db.execute(f"DELETE FROM main.{table} WHERE {condition}", (folder,))
+        db.execute("DELETE FROM main.post_types WHERE id=?", (folder,))
+        db.execute("UPDATE dest.project SET revision=revision+1")
+        for day, raw in db.execute("SELECT day,entry FROM main.calendar").fetchall():
+            entry = json.loads(raw)
+            if folder in entry["folders"]:
+                entry["folders"].remove(folder)
+                db.execute("UPDATE main.calendar SET entry=? WHERE day=?", (encode(entry), day))
 
     def weekday(self, cmd):
-        project_id = self.project(cmd.get("project_id"))
         day = weekdays([cmd.get("day")])[0]
         folders = cmd.get("folders")
-        if not isinstance(folders, list) or not all(isinstance(key, str) for key in folders):
+        if not isinstance(folders, list):
             raise ValueError("Kies de posttypes voor deze dag.")
-        selected = {self.folder(key, project_id) for key in folders}
-        for key, group in self.groups.items():
-            if group["project_id"] == project_id:
+        selected = {self.folder(key) for key in folders}
+        with self.owner.write() as db:
+            for key, group in self.groups.items():
                 days = set(group["days"])
                 if key in selected:
                     days.add(day)
                 else:
                     days.discard(day)
-                group["days"] = sorted(days)
-        self.commit()
+                db.execute("UPDATE post_types SET days=? WHERE id=?", (encode(sorted(days)), key))
         return {"day": day}
 
-    def _exceptions(self, project_id):
-        return self.data.get("calendar_exceptions", {}).get(project_id, {})
-
     def calendar_exception(self, cmd):
-        project_id = self.project(cmd.get("project_id"))
-        day, entry = planner.parse_exception(cmd, lambda key: self.folder(key, project_id))
-        exceptions = self._exceptions(project_id)
-        if entry != exceptions.get(day):
+        day, entry = planner.parse_exception(cmd, self.folder)
+        with self.owner.write() as db:
             if entry is None:
-                del exceptions[day]
+                db.execute("DELETE FROM calendar WHERE day=?", (day,))
             else:
-                exceptions[day] = entry
-            self.data.setdefault("calendar_exceptions", {})[project_id] = exceptions
-            self.commit()
+                db.execute("INSERT OR REPLACE INTO calendar VALUES (?,?)", (day, encode(entry)))
         return {"date": day}
 
     def metadata(self, cmd):
-        project_id = self.project(cmd.get("project_id"))
-        post = self.post(cmd["post"], project_id)
+        post = self.post(cmd["post"])
         status = cmd["status"]
         if status not in STATUSES:
             raise ValueError("Ongeldige status.")
@@ -359,77 +319,61 @@ class Workspace:
                 when = datetime.strptime(when, "%Y-%m-%dT%H:%M").isoformat(timespec="minutes")
             except (TypeError, ValueError) as exc:
                 raise ValueError("Kies een geldige datum en tijd.") from exc
-        post.update(
-            status=status,
-            when=when,
-            planned_date=planner.concept_date(cmd, post, status),
-            folder=self.folder(cmd.get("folder"), project_id),
-            title=label(cmd["title"], 120),
-        )
-        self.commit()
-        return {"post": post["id"], "folder": post["folder"]}
+        folder = self.folder(cmd.get("folder"))
+        with self.owner.write() as db:
+            db.execute("""UPDATE posts SET status=?, scheduled=?, planned_date=?, folder=?, title=?
+                          WHERE id=? AND deleted_at IS NULL""",
+                       (status, when, planner.concept_date(cmd, post, status), folder,
+                        label(cmd["title"], 120), post["id"]))
+        return {"post": post["id"], "folder": folder}
 
     def idea(self, cmd):
-        """Keep ideas free of generation and give every variant its own snapshots and renders."""
-        project_id = self.project(cmd.get("project_id"))
-        folder = self.folder(cmd.get("folder"), project_id)
+        folder = self.folder(cmd.get("folder"))
         key = cmd.get("post") or "reel-" + stamp()
-        if cmd.get("post"):
-            current = self.post(key, project_id)
-            if self.stage(key) != "idea" or not re.fullmatch(r"reel-\d{8}-\d{6}-\d{6}", key):
-                raise ValueError("Deze post heeft al een storyboard. Maak een variant.")
-        else:
-            current = {"id": key, "status": "concept", "when": "", "created": stamp()}
+        current = self.post(key) if cmd.get("post") else {"status": "concept"}
+        if current.get("stage", "idea") != "idea":
+            raise ValueError("Deze post heeft al een storyboard. Maak een variant.")
         prompt = cmd["prompt"].strip() if isinstance(cmd.get("prompt"), str) else ""
-        type_id = cmd.get("type_id", "")
+        if not prompt or len(prompt) > 32000:
+            raise ValueError("Geef een onderwerp van 1 tot 32.000 tekens op.")
+        title = label(cmd.get("title", "").strip() or prompt.splitlines()[0][:80], 120)
+        type_id = cmd.get("type_id") or ""
         bp = None
         if type_id:
             previous = current.get("blueprint") or {}
-            if type_id == previous.get("id"):
-                bp = previous
+            bp = previous if type_id == previous.get("id") else self.types.get(type_id)
+            if not bp or bp["folder"] != folder:
+                raise ValueError("Kies een blueprint van dit posttype.")
+        spec = (post_settings(materialize(bp)) if bp else
+                post_settings(self.groups[folder]["defaults"] | cmd, free=True))
+        date = planner.concept_date(cmd, current, current["status"])
+        with self.owner.write() as db:
+            fields = (folder, title, prompt, date, type_id, (bp or {}).get("name", ""),
+                      encode(spec), encode(bp) if bp else None, key)
+            if cmd.get("post"):
+                result = db.execute("""UPDATE posts SET folder=?,title=?,prompt=?,planned_date=?,
+                    type_id=?,type_name=?,settings=?,blueprint=? WHERE id=?
+                    AND stage='idea' AND deleted_at IS NULL""", fields)
+                if not result.rowcount:
+                    raise ValueError("De post is intussen gewijzigd.")
             else:
-                bp = self.types.get(type_id)
-                if not bp or bp["folder"] != folder:
-                    raise ValueError("Kies een blueprint van dit posttype.")
-        if not prompt and bp and bp.get("format") == "photo-of-the-week":
-            prompt = "Kies de mooiste communityfoto van de afgelopen zeven dagen."
-        if not prompt or len(prompt) > 32000:
-            raise ValueError("Geef een onderwerp van 1 tot 32.000 tekens op.")
-        spec = post_settings(bp or (self.groups[folder]["defaults"] | cmd))
-        self.posts[key] = {
-            **current,
-            **spec,
-            "folder": folder,
-            "planned_date": planner.concept_date(cmd, current, current["status"]),
-            "title": label(cmd.get("title", "").strip() or prompt.splitlines()[0][:80], 120),
-            "prompt": prompt,
-            "blueprint": deepcopy(bp),
-        }
-        self.commit()
-        return {"post": key, "folder": self.posts[key]["folder"]}
+                db.execute("""INSERT INTO posts (folder,title,prompt,planned_date,type_id,
+                    type_name,settings,blueprint,id,created) VALUES (?,?,?,?,?,?,?,?,?,?)""",
+                    (*fields, stamp()))
+        return {"post": key, "folder": folder}
 
-    def plan_input(self, key, project_id=None):
-        post = self.post(key, project_id)
-        if self.stage(key) != "idea" or not re.fullmatch(r"reel-\d{8}-\d{6}-\d{6}", key):
+    def plan_input(self, key):
+        post = self.post(key)
+        if post["stage"] != "idea":
             raise ValueError("Open het bestaande storyboard om verder te gaan.")
-        bp = post.get("blueprint") or {}
-        spec = {
-            **settings(post),
-            "prompt": post["prompt"],
-            "mode": post["mode"],
-            "model": "gpt-6.3-astra",
-            "max_extra_ai": bp.get("max_extra_ai", 2),
-            "music": bp.get("music"),
-            "blueprint": deepcopy(bp) or None,
-            "folder": post["folder"],
+        return {
+            **settings(post), "prompt": post["prompt"], "mode": post["mode"],
+            "model": DEFAULT_MODEL, "max_extra_ai": 2, "music": None,
+            "blueprint": post["blueprint"], "folder": post["folder"],
         }
-        return spec
 
     def blueprint(self, cmd):
-        from .blueprint import make_blueprint
-
-        project_id = self.project(cmd.get("project_id"))
-        folder = self.folder(cmd.get("folder"), project_id)
+        folder = self.folder(cmd.get("folder"))
         name = label(cmd["name"])
         key = cmd.get("type_id") or uuid.uuid4().hex
         if any(
@@ -437,94 +381,50 @@ class Workspace:
             for k, v in self.types.items()
         ):
             raise ValueError("Deze blueprint bestaat al in dit posttype.")
+        previous = self.types.get(key)
+        capture = None
         if cmd.get("type_id"):
-            if key not in self.types or self.types[key]["folder"] != folder:
+            if not previous or previous["folder"] != folder:
                 raise ValueError("Blueprint niet gevonden in dit posttype.")
-            bp = deepcopy(self.types[key])
-            if digest(bp) != cmd.get("revision_type"):
+            if digest(previous) != cmd.get("revision_type"):
                 raise ValueError("Deze blueprint is intussen gewijzigd. Vernieuw het overzicht.")
-            bp["name"] = name
-            bp["instructions"] = cmd["instructions"].strip()
-            if len(bp["instructions"]) > 32000:
-                raise ValueError("Gebruik maximaal 32.000 tekens voor de stijlinstructies.")
-            for scene, role in zip(bp["scenes"], cmd["roles"], strict=True):
-                scene["role"] = label(role, 160)
-        else:
-            source = self.post(cmd["post"], project_id)
-            studio = Studio(source["id"])
-            version = cmd.get("version", "draft")
-            draft = selection(studio, version)
-            if cmd.get("snapshot") and digest(draft) != cmd["snapshot"]:
+        elif cmd.get("post"):
+            studio = Studio(self.owner, self.post(cmd["post"])["id"])
+            draft = studio.draft_for(cmd["version"])
+            if digest(draft) != cmd.get("snapshot"):
                 raise ValueError("De montage is gewijzigd. Open de blueprint opnieuw.")
-            bp = make_blueprint(studio, draft, name, cmd["instructions"], cmd["roles"])
-            bp.update(
-                id=key,
-                folder=folder,
-                source_post=source["id"],
-                source_version=version,
-                created=stamp(),
-                weights=[s["frames"] for s in bp["scenes"]],
-            )
-        bp.update(settings(cmd, len(bp["scenes"])))
-        for s, frames in zip(
-            bp["scenes"], resize_timing(bp["weights"], bp["duration"]), strict=True
-        ):
-            s["frames"] = frames
-        if not any(t["folder"] == folder for t in self.types.values()):
-            self.groups[folder]["default_type"] = key
-        self.types[key] = bp
-        self.commit()
+            capture = studio, draft, studio.library()
+        bp = make_blueprint(cmd, previous, capture)
+        with self.owner.write() as db:
+            db.execute("""INSERT INTO blueprints(id,folder,name,design) VALUES (?,?,?,?)
+                          ON CONFLICT(id) DO UPDATE SET name=excluded.name, design=excluded.design""",
+                       (key, folder, name, encode(bp)))
+            if not any(t["folder"] == folder for t in self.types.values()):
+                db.execute("UPDATE post_types SET default_type=? WHERE id=?", (key, folder))
         return {"folder": folder, "type_id": key}
 
-    def overview(self, project_id=None):
-        project_id = self.default_project if project_id is None else self.project(project_id)
-        groups = {k: g for k, g in self.groups.items() if g["project_id"] == project_id}
-        posts = []
-        trashed_posts = []
-        for key, row in reversed(self.posts.items()):
-            if row["folder"] not in groups:
-                continue
-            if row.get("deleted_at"):
-                item = {k: row[k] for k in ("id", "title", "folder", "status", "deleted_at")}
-                item["expires_at"] = trash.expires_at(row["deleted_at"])
-                trashed_posts.append(item)
-                continue
-            post = row.copy()
-            bp = post.pop("blueprint") or {}
-            post.update(
-                planned_date=row.get("planned_date", ""),
-                type_id=bp.get("id", ""),
-                type_name=bp.get("name", ""),
-                stage=self.stage(key),
-                format=bp.get("format", ""),
-                max_extra_ai=bp.get("max_extra_ai", 2),
-            )
-            if key in self.ready:
-                studio = Studio(key)
-                draft = studio.draft()
-                versions = studio.versions()
-                final = studio.final_version()
-                post.update(
-                    count=len(draft["scenes"]),
-                    version=final or (versions[0] if versions else "original"),
-                    final=final,
-                    versions=[*versions, "original"],
-                    voice=draft.get("voice", post["voice"]),
-                )
-            posts.append(post)
-        types = []
-        for bp in reversed(self.types.values()):
-            if bp["folder"] not in groups:
-                continue
-            view = {k: v for k, v in bp.items() if k not in ("weights", "music")}
-            view["revision_type"] = digest(bp)
-            types.append(view)
+    def overview(self):
+        # The planner needs compact metadata across dates. Large documents, prompts,
+        # render histories and media are fetched separately for selected records.
+        with self.owner.connect() as db:
+            rows = db.execute("""SELECT id,folder,title,status,scheduled AS "when",planned_date,
+                created,stage,type_id,type_name,settings,summary FROM posts
+                WHERE deleted_at IS NULL ORDER BY created DESC""")
+            posts = []
+            for row in rows:
+                post = dict(row)
+                post.update(json.loads(post.pop("settings")))
+                post.update(json.loads(post.pop("summary")))
+                posts.append(post)
+            deleted = [
+                dict(r, expires_at=trash.expires_at(r["deleted_at"]))
+                for r in db.execute("""SELECT id,title,folder,status,deleted_at FROM posts
+                                       WHERE deleted_at IS NOT NULL ORDER BY deleted_at DESC""")
+            ]
+            calendar = {day: json.loads(entry) for day, entry in db.execute("SELECT day,entry FROM calendar")}
         return {
-            "projects": self.projects,
-            "project_id": project_id,
-            "calendar_exceptions": self._exceptions(project_id),
-            "groups": list(groups.values()),
-            "posts": posts,
-            "trash": sorted(trashed_posts, key=lambda row: row["deleted_at"], reverse=True),
-            "types": types,
+            "projects": self.projects, "project_id": self.id,
+            "calendar_exceptions": calendar, "groups": list(self.groups.values()),
+            "posts": posts, "trash": deleted,
+            "types": [dict(materialize(bp), revision_type=digest(bp)) for bp in self.types.values()],
         }

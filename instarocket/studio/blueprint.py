@@ -1,39 +1,129 @@
-"""Reusable editing choices, deliberately separate from a post's subject matter."""
+"""An ordered list of independent scene specifications is the source of truth."""
 
 import re
+import uuid
 
 from PIL import Image, ImageOps
 
-from instarocket.faunamap.formats import format_of
-from instarocket.rendering.video import validate_dimensions
+from instarocket.rendering.formats import LAYOUTS, SOURCES
+from instarocket.rendering.video import FPS, validate_dimensions
+from instarocket.voice.synthesis import check_voice
+
+DIRECTIONS = {"role": 300, "visual": 4000, "onscreen": 4000, "narration": 4000}
+COPY = {"kicker": 80, "title": 43, "line": 80, "speech": 400}
+MOODS = ("calm", "bright", "pulse", "silent")
+OPTIONS = {
+    "source": SOURCES,
+    "layout": LAYOUTS,
+    "motion": {"auto", "still", "in", "out"},
+    "transition": {"cut", "fade", "smoothleft", "smoothup", "hblur"},
+    "text_position": {"auto", "top", "center", "bottom"},
+    "screen_mode": {"ai", "fixed", "off"},
+    "voice_mode": {"ai", "fixed", "off"},
+}
 
 
-def _text(value, label, limit):
+def text(value, label, limit):
     if not isinstance(value, str) or len(value.strip()) > limit:
         raise ValueError(f"{label} mag maximaal {limit} tekens bevatten.")
     return value.strip()
 
 
-def _default_role(index, count):
-    if index == 0:
-        return "Opening"
-    if index == count - 1:
-        return "Afsluiting"
-    return "Onderwerp" if index % 2 else "Detail"
+def scene_spec(values, number):
+    name = text(values.get("name", ""), "De scènenaam", 80)
+    if not name:
+        raise ValueError(f"Geef scène {number} een naam.")
+    frames = values.get("frames")
+    if type(frames) is not int or frames < 9:
+        raise ValueError(f"{name} moet minstens 0,3 seconden duren.")
+    result = {"name": name, "frames": frames}
+    for key, choices in OPTIONS.items():
+        value = values.get(key)
+        if not isinstance(value, str) or value not in choices:
+            raise ValueError(f"Controleer de instellingen van {name} ({key}).")
+        result[key] = value
+    for key, limit in (DIRECTIONS | COPY).items():
+        value = text(values.get(key, ""), f"De invoer bij {name}", limit)
+        if key in ("title", "line", "kicker") and "\n" in value:
+            raise ValueError(f"Gebruik één regel tekst per veld bij {name}.")
+        result[key] = value
+    palette = values.get("palette", [])
+    if not isinstance(palette, list) or len(palette) > 3 or any(
+        not isinstance(c, str) or not re.fullmatch(r"#[a-fA-F0-9]{6}", c) for c in palette
+    ):
+        raise ValueError(f"Controleer het kleurenpalet van {name}.")
+    result["palette"] = palette
+    return result
 
 
-def _source(studio, row, photo):
-    # A previous search failure must not permanently turn a web slot into a
-    # paid generation. An AI image selected by the editor is an explicit choice.
-    if photo["kind"] != "ai":
-        return "web"
-    if not photo.get("added") and photo.get("uid") == row["uid"]:
-        return studio.board["scenes"][row["uid"] - 1].get("source", "ai")
-    return "ai"
+def make_blueprint(cmd, previous=None, capture=None):
+    """Persist only editable inputs. A duplicate inherits its design but gets its own ID."""
+    specs = cmd.get("scene_specs")
+    if not isinstance(specs, list) or not specs:
+        raise ValueError("Voeg eerst een scène toe.")
+    width, height = validate_dimensions(cmd["width"], cmd["height"])
+    source = (previous or {}).get("scenes", [])
+    used = set()
+    scenes = []
+    for i, spec in enumerate(specs, 1):
+        if not isinstance(spec, dict):
+            raise TypeError("Ongeldige scène.")
+        index = spec.get("index")
+        existing = source[index] if type(index) is int and 0 <= index < len(source) else {}
+        scene = scene_spec(spec, i)
+        sid = existing.get("id")
+        if not sid or sid in used:
+            sid = uuid.uuid4().hex
+        used.add(sid)
+        if capture and type(index) is int and "palette" not in spec and scene["source"] != "graphic":
+            studio, draft, library = capture
+            if not 0 <= index < len(draft["scenes"]):
+                raise ValueError("De gekozen scène ontbreekt in de montage.")
+            row = draft["scenes"][index]
+            if row["file"] is not None:
+                path = studio.source(row["file"], library[row["file"]])
+                scene["palette"] = _palette(path, row, width, height)
+        scenes.append({"id": sid, **scene})
+    mood = cmd.get("mood", "calm")
+    if mood not in MOODS:
+        raise ValueError("Kies een geldige muziekstijl.")
+    return {
+        "width": width, "height": height,
+        "voice": check_voice(cmd.get("voice", "")),
+        "instructions": text(cmd.get("instructions", ""), "De stijlbeschrijving", 32000),
+        "publication": text(cmd.get("publication", ""), "De publicatie-instructies", 8000),
+        "mood": mood,
+        "scenes": scenes,
+    }
+
+
+def image_sources(blueprint):
+    return {s["source"] for s in blueprint["scenes"]} - {"graphic"}
+
+
+def materialize(blueprint):
+    """Compute presentation and render settings from the same exact frame counts."""
+    scenes = blueprint["scenes"]
+    frames = sum(s["frames"] for s in scenes)
+    sources = image_sources(blueprint)
+    mode = "web" if sources else "graphic"
+    if "ai" in sources:
+        mode = "ai" if len(sources) == 1 else "hybrid"
+    return {
+        **blueprint,
+        "duration": frames // FPS if frames % FPS == 0 else frames / FPS,
+        "mode": mode,
+    }
+
+
+def scene_source(studio, row, photo):
+    original = studio.board["scenes"][row["uid"] - 1]
+    if photo and photo.get("added"):
+        return "ai" if photo.get("kind") == "ai" else "web"
+    return original["source"]
 
 
 def _palette(path, row, width, height):
-    """Keep only the three dominant colours of the visible crop."""
     with Image.open(path) as raw:
         raw.thumbnail((160, 160))
         image = ImageOps.exif_transpose(raw).convert("RGB")
@@ -43,66 +133,3 @@ def _palette(path, row, width, height):
     y = max(0, min(h - ch, round(h * row["focus_y"] / 100 - ch / 2)))
     colors = image.crop((x, y, x + cw, y + ch)).quantize(3).convert("RGB").getcolors()
     return [f"#{r:02x}{g:02x}{b:02x}" for _, (r, g, b) in sorted(colors, reverse=True)]
-
-
-def make_blueprint(studio, draft, name, instructions, roles):
-    """Freeze the current cut in display order. No model or source files are copied."""
-    from .editor import validate
-
-    name = _text(name, "De naam", 80)
-    if not name:
-        raise ValueError("Geef het posttype een naam.")
-    instructions = _text(instructions, "De stijlbeschrijving", 32000)
-    rows = draft["scenes"]
-    if len(rows) > 16:
-        raise ValueError("Een blueprint kan maximaal 16 scènes bevatten.")
-    if roles == []:
-        roles = [""] * len(rows)
-    if not isinstance(roles, list) or len(roles) != len(rows):
-        raise ValueError("Controleer de rol van iedere scène.")
-    project = studio.project
-    width, height = validate_dimensions(project.get("width", 1080), project.get("height", 1920))
-    library = studio.library()
-    validate(draft, library, len(studio.board["scenes"]), studio.duration)
-    scenes = []
-    for i, (row, role) in enumerate(zip(rows, roles, strict=True)):
-        photo = library[row["file"]]
-        role = _text(role, f"De rol van scène {i + 1}", 160)
-        scenes.append(
-            {
-                "role": role or _default_role(i, len(rows)),
-                "source": _source(studio, row, photo),
-                "frames": row["frames"],
-                "motion": row["motion"],
-                "palette": _palette(studio.source(row["file"], photo), row, width, height),
-                "title_words": len(row["title"].split()),
-                "title_uppercase": row["title"].isupper(),
-                "line_words": len(row["line"].split()),
-                "line_question": row["line"].rstrip().endswith("?"),
-            }
-        )
-    sources = {s["source"] for s in scenes}
-    mode = "hybrid" if len(sources) > 1 else scenes[0]["source"]
-    limit = project.get("max_extra_ai", 2) if mode == project.get("mode") == "hybrid" else 0
-    caption = draft["caption"].strip()
-    return {
-        **(
-            {"format": format_of(project)}
-            if format_of(project) and len(rows) == len(project["blueprint"]["scenes"])
-            else {}
-        ),
-        "name": name,
-        "instructions": instructions,
-        "width": width,
-        "height": height,
-        "duration": studio.duration,
-        "mode": mode,
-        "mood": studio.board.get("mood", "bright"),
-        "music": project.get("music"),
-        "voice": draft.get("voice", project.get("voice", "")),
-        "max_extra_ai": limit,
-        "scenes": scenes,
-        "caption_sentences": len(re.split(r"(?<=[.!?])\s+", caption)) if caption else 0,
-        "caption_question": caption.endswith("?"),
-        "tag_count": min(5, len(draft["hashtags"].split())),
-    }
