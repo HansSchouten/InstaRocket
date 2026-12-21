@@ -5,10 +5,12 @@ from html import escape
 from math import gcd
 
 import streamlit as st
+from streamlit import runtime
 
 from instarocket.projects import project
 from instarocket.rendering.video import FPS
-from instarocket.storage import ROOT
+from instarocket.storage import ROOT, load
+from instarocket.voice.catalog import VOICES
 from instarocket.studio.dashboard import LAZY_ACTIONS, Jobs, command, payload, studio_jobs
 from instarocket.studio.editor import Studio
 from instarocket.studio.trash import TrashCleanup
@@ -48,6 +50,25 @@ def hub():
     return studio_jobs()
 
 
+def render_preview(data):
+    """Keep only the active custom render in Streamlit's media store."""
+    last, url = st.session_state.get("render_movie", (None, ""))
+    movie = data.pop("_render_movie", None)
+    if data.get("delta") and last:
+        movie = last[0]
+    if not movie or not movie.is_file():
+        st.session_state.pop("render_movie", None)
+        return ""
+    key = movie, movie.stat().st_mtime_ns
+    manager = runtime.get_instance().media_file_mgr
+    # Streamlit resets session references on each rerun. Reuse its existing bytes
+    # to renew this one reference without rereading the file or caching another copy.
+    cached = manager.read_file(url.rsplit("/", 1)[-1]) if last == key and manager.can_read_files else None
+    url = manager.add(cached.content if cached else str(movie), "video/mp4", "montage")
+    st.session_state.render_movie = key, url
+    return url
+
+
 def post_author(project, group):
     mark = escape(project[:1].upper())
     return (
@@ -57,13 +78,20 @@ def post_author(project, group):
     )
 
 
+def close_player():
+    st.session_state.pop("player", None)
+
+
 def show_version(name, version, author):
     studio = Studio(project(st.session_state.project_id), name)
     variants = [*studio.versions(), "original"]
     final = studio.final_version()
-    width = studio.project.get("width", 1080)
-    height = studio.project.get("height", 1920)
-    divisor = gcd(width, height)
+    snapshot = studio.draft_for(version)
+    width, height = snapshot["width"], snapshot["height"]
+    speakers = {"original": studio.project.get("voice")}
+    for key in variants:
+        if key != "original":
+            speakers[key] = load(studio.version(key) / "ready.json").get("voice")
 
     def label(key):
         if key == "original":
@@ -74,6 +102,8 @@ def show_version(name, version, author):
                 title += " · " + datetime.strptime(key, "%Y%m%d-%H%M%S-%f").strftime("%d-%m %H:%M")
             except ValueError:
                 pass
+        if voice := VOICES.get(speakers[key]):
+            title += f" · {voice.model} · {voice.label}"
         return title + (" · Definitief" if key == final else "")
 
     with st.container(key="postViewer"):
@@ -91,8 +121,12 @@ def show_version(name, version, author):
     version = controls.selectbox(
         "Versie", variants, index=variants.index(version), format_func=label
     )
+    st.session_state.player = (name, version)
     folder = studio.version(version)
-    frames = sum(row["frames"] for row in studio.draft_for(version)["scenes"])
+    snapshot = studio.draft_for(version)
+    width, height = snapshot["width"], snapshot["height"]
+    divisor = gcd(width, height)
+    frames = sum(row["frames"] for row in snapshot["scenes"])
     minutes, seconds = divmod(round(frames / FPS), 60)
     preview.video(str(folder / "reel.mp4"), format="video/mp4")
     text = (folder / "post.txt").read_text(encoding="utf-8").strip()
@@ -130,10 +164,11 @@ def show_version(name, version, author):
         )
         st.rerun()
     with controls:
+        filename = name if version == "original" else f"{name}-{snapshot.get('voice') or 'video'}-{version}"
         st.download_button(
             "MP4 downloaden",
             (folder / "reel.mp4").read_bytes(),
-            file_name=f"{name}.mp4",
+            file_name=f"{filename}.mp4",
             mime="video/mp4",
             icon=":material/download:",
             on_click="ignore",
@@ -145,7 +180,7 @@ def show_version(name, version, author):
         st.download_button(
             "Publicatiepakket" if has_zip else "Publicatietekst",
             (package if has_zip else folder / "post.txt").read_bytes(),
-            file_name=f"{name}.zip" if has_zip else "post.txt",
+            file_name=f"{filename}.zip" if has_zip else "post.txt",
             mime="application/zip" if has_zip else "text/plain",
             icon=":material/folder_zip:" if has_zip else ":material/description:",
             type="tertiary",
@@ -160,6 +195,7 @@ def show_version(name, version, author):
         key="removeViewedPost",
     ):
         # Hand off to the same confirmation and save flow as the editor and post cards.
+        close_player()
         st.session_state.response = {"action": "request_trash", "post": name}
         st.rerun()
 
@@ -173,6 +209,8 @@ def receive():
         if cmd.get("project_id") and cmd["project_id"] != st.session_state.get("project_id"):
             raise ValueError("Je bent van project gewisseld. Heropen de post.")
         result = command(cmd, hub())
+        if "project_id" in result or cmd["action"] == "open":
+            close_player()
         if "project_id" in result:
             st.session_state.project_id = result["project_id"]
             st.session_state.active = ""
@@ -223,17 +261,21 @@ editor = st.components.v2.component(
             "voice-picker.js",
             "scene-editor.js",
             "blueprint-changes.js",
+            "job-log.js",
             "workspace.js",
+            "render-preview.js",
             "editor.js",
         )
     ),
 )
 reply = st.session_state.pop("response", {})
-lazy = reply.get("action") in LAZY_ACTIONS and bool(st.session_state.get("tick"))
+player = st.session_state.get("player")
+# A late background request can arrive just after the viewer opens.
+lazy = not player and reply.get("action") in LAZY_ACTIONS and bool(st.session_state.get("tick"))
 data = payload(
     st.session_state.get("active"),
     hub(),
-    poll=reply.get("action") == "poll",
+    poll=not player and reply.get("action") == "poll",
     project_id=st.session_state.get("project_id"),
     global_queue=st.session_state.get("global_queue", False),
     job_id=st.session_state.get("job_id"),
@@ -248,15 +290,20 @@ st.session_state.tick = data["tick"]
 if not lazy and not data["job"].get("running"):
     st.session_state.job_id = None
 data["reply"] = reply
-editor(key="studio", data=data, on_event_change=receive)
-if player := st.session_state.pop("player", None):
+data["render_preview"] = render_preview(data)
+if player:
     workspace = data["workspace"]
     post = next((p for p in workspace["posts"] if p["id"] == player[0]), None)
-    if post:
-        project_id = workspace["project_id"]
-        group = next(g["name"] for g in workspace["groups"] if g["id"] == post["folder"])
-        viewer = st.dialog(post["title"], width=912)(show_version)
-        viewer(
-            *player,
-            author=post_author(workspace["projects"][project_id], group),
-        )
+    if not post:
+        close_player()
+        player = None
+data["player_open"] = bool(player)
+editor(key="studio", data=data, on_event_change=receive)
+if player:
+    project_id = workspace["project_id"]
+    group = next((g["name"] for g in workspace["post_types"] if g["id"] == post["post_type_id"]), "Zonder posttype")
+    viewer = st.dialog(post["title"], width=912, on_dismiss=close_player)(show_version)
+    viewer(
+        *player,
+        author=post_author(workspace["projects"][project_id], group),
+    )

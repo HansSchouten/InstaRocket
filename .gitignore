@@ -1,5 +1,4 @@
 .venv/
-/.venv-chatterbox/
 models/
 output/
 /projects/*

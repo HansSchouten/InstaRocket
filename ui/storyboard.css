@@ -86,6 +86,13 @@
 #ir #storyboard label {
   margin-bottom: 6px;
 }
+#ir #storyboard .storyText {
+  margin: 4px 0 0;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
 #ir #storyboard textarea {
   line-height: 1.5;
   field-sizing: content;
@@ -115,17 +122,6 @@
 }
 #ir #storyboard details[open] summary {
   margin-bottom: 10px;
-}
-#ir #modal label.storyExtra {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin: 0 10px 0 0;
-}
-#ir #modal .storyExtra input {
-  width: 66px;
-  min-height: 34px;
-  padding: 6px 8px;
 }
 @media (max-width: 740px) {
   #storyboard {

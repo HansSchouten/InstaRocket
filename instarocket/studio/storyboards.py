@@ -1,15 +1,23 @@
 """Storyboard review before media collection, including recovery of interrupted renders."""
 
 import re
+from contextlib import ExitStack
 from itertools import pairwise
+from pathlib import Path
+from shutil import copyfile
+from tempfile import TemporaryDirectory
 
-from instarocket.rendering.video import frame_cuts
+from instarocket.generation.media import graphic_edit
+from instarocket.rendering.video import FPS, frame_cuts
 from instarocket.storage import digest, load, save
+from instarocket.voice.synthesis import check_voice
+
+from .blueprint import OPTIONS, make_blueprint, materialize, music_settings, text
 
 
 def existing_shot(root, shot):
     """Mirror the production pipeline's resume checks without requesting new media."""
-    if shot["source"] == "graphic":
+    if shot["source"] not in {"web", "ai"}:
         return ""
     assets = root / "assets"
     stem = f"{shot['id']:02}"
@@ -32,7 +40,7 @@ def _files(root):
 
 def plan_details(root):
     board, project, edit = _files(root)
-    revision = digest([board, edit])
+    revision = digest([board, project, edit])
     template = project.get("blueprint") or {}
     duration = project.get("duration", 30)
     shots = board["scenes"]
@@ -45,6 +53,7 @@ def plan_details(root):
         scenes.append(
             {
                 **shot,
+                "index": i,
                 "existing": existing_shot(root, shot),
                 "name": style.get("name") or shot["subject"],
                 "role": style.get("role", ""),
@@ -53,7 +62,11 @@ def plan_details(root):
                 "screen_mode": style.get("screen_mode", "ai"),
                 "frames": end - start,
                 "motion": style.get("motion", "auto"),
-                **{field: row.get(field, "") for field in ("title", "line", "narration")},
+                "transition": style.get("transition", "cut"),
+                "text_position": style.get("text_position", "auto"),
+                "palette": style.get("palette", []),
+                "kicker": style.get("kicker", ""),
+                **{field: row.get(field, shot.get(field, "")) for field in ("title", "line", "narration")},
             }
         )
     return {
@@ -61,68 +74,163 @@ def plan_details(root):
         "title": board["title"],
         "scenes": scenes,
         "revision": revision,
-        "copy_origin": "rendered" if edit else board["copy_origin"],
-        "mode": project["mode"],
+        "copy_origin": board["copy_origin"],
         "caption": (edit or board)["caption"],
         "hashtags": " ".join((edit or board)["hashtags"]),
-        "extra": (edit or board).get("max_extra_ai", project.get("max_extra_ai", 2)),
         "width": project.get("width", 1080),
         "height": project.get("height", 1920),
         "duration": duration,
         "voice": project.get("voice", ""),
-        "type_name": template.get("name", ""),
+        "finishing": board.get("finishing", project.get("finishing", template.get("finishing", ""))),
+        **music_settings(board),
+        "blueprint_name": template.get("name", ""),
     }
 
 
-def _text(row, key, limit, label, *, single_line=False):
-    value = row.get(key, "")
-    if not isinstance(value, str) or len(value) > limit:
-        raise ValueError(f"{label} mag maximaal {limit} tekens bevatten.")
-    return " ".join(value.split()) if single_line else value.strip()
+def _update_media(shot, source, values):
+    previous = shot["source"]
+    old_prompt = shot.get("image_prompt" if previous == "ai" else "query", "")
+    old_visual = shot.get("visual", "")
+    visual = text(values.get("visual", old_visual), "De beeldregie")
+    changed = previous != source or visual != old_visual
+    shot.update(source=source, visual=visual)
+    if source != "web":
+        shot.pop("query", None)
+        shot.pop("alternate", None)
+    if source != "ai":
+        shot.pop("image_prompt", None)
+    if source not in {"web", "ai"}:
+        return changed
+    description = text(values.get("description", old_prompt), "De beeldopdracht") or visual or shot["subject"]
+    if source == "ai":
+        shot["image_prompt"] = description
+    elif previous != source or old_prompt != description:
+        shot.update(query=description, alternate=description, subject=description)
+    return changed or old_prompt != description
+
+
+def _remap_media(assets, sources, old_count, temp, rollback):
+    """Stage old slots before copying so swaps and duplicates never overwrite a source."""
+    if not assets.is_dir():
+        return
+    moved = {i for i, source in enumerate(sources, 1) if i != source}
+    moved.update(range(len(sources) + 1, old_count + 1))
+    if not moved:
+        return
+    for path in assets.iterdir():
+        match = re.fullmatch(r"(\d+)(?:\.png|-choices\.json|-\d+\.jpg)", path.name)
+        if match and int(match[1]) in moved and path.is_file():
+            backup = path.rename(temp / path.name)
+            rollback.callback(backup.replace, path)
+
+    for number, source in enumerate(sources, 1):
+        if not source or number == source:
+            continue
+        origin = temp if source in moved else assets
+        png = origin / f"{source:02}.png"
+        if png.is_file():
+            target = assets / f"{number:02}.png"
+            rollback.callback(target.unlink, missing_ok=True)
+            copyfile(png, target)
+            continue
+        photos = load(origin / f"{source:02}-choices.json")
+        for i, photo in enumerate(photos, 1):
+            target = assets / f"{number:02}-{i}.jpg"
+            rollback.callback(target.unlink, missing_ok=True)
+            copyfile(origin / f"{source:02}-{i}.jpg", target)
+            photo["file"] = target.name
+        target = assets / f"{number:02}-choices.json"
+        rollback.callback(target.unlink, missing_ok=True)
+        save(target, photos)
+
+
+def _commit(root, board, project, edit, sources, old_count):
+    """Keep the previous copy and cache together if a file is locked during save."""
+    documents = {"project.json": project, "storyboard.json": board}
+    if edit:
+        documents["edit.json"] = edit
+    with TemporaryDirectory(dir=root) as temp, ExitStack() as rollback:
+        _remap_media(root / "assets", sources, old_count, Path(temp), rollback)
+        for name, data in documents.items():
+            path = root / name
+            backup = copyfile(path, Path(temp) / name)
+            save(path, data)
+            rollback.callback(backup.replace, path)
+        rollback.pop_all()
 
 
 def save_plan(root, cmd):
-    """Edit the copy and uncached media requests for the selected storyboard."""
+    """Apply changes to this production's copy of the blueprint and its storyboard."""
     board, project, edit = _files(root)
-    if cmd.get("plan_revision") != digest([board, edit]):
+    if cmd.get("plan_revision") != digest([board, project, edit]):
         raise ValueError("Het storyboard is intussen gewijzigd. Open het opnieuw.")
     rows = cmd.get("scenes")
-    if not isinstance(rows, list) or len(rows) != len(board["scenes"]):
-        raise ValueError("Het aantal scènes is gewijzigd. Open het storyboard opnieuw.")
-    layout = (project.get("blueprint") or {}).get("scenes", [])
-    target = edit or board
-    for i, (shot, values) in enumerate(zip(target["scenes"], rows, strict=True)):
-        if not isinstance(values, dict):
+    if not isinstance(rows, list) or not rows:
+        raise ValueError("Voeg eerst een scène toe.")
+    template = project["blueprint"]
+    template.update(width=cmd.get("width", template["width"]), height=cmd.get("height", template["height"]))
+    original = board["scenes"]
+    blank = {
+        "frames": 4 * FPS, "source": "graphic", "layout": "standard",
+        "motion": "auto", "transition": "cut", "text_position": "auto",
+        "screen_mode": "ai", "voice_mode": "ai",
+    }
+    specs = []
+    keys = ("index", "name", "role", "frames", "visual", "kicker", "palette", *OPTIONS)
+    for values in rows:
+        if not isinstance(values, dict) or "index" not in values:
             raise TypeError("Controleer de scène-instellingen.")
-        style = layout[i] if layout else {}
-        screen = style.get("screen_mode") != "off" and style.get("layout") != "clean"
-        shot["title"] = _text(values, "title", 43, "De titel", single_line=True) if screen else ""
-        shot["line"] = _text(values, "line", 80, "De tweede regel", single_line=True) if screen else ""
-        spoken = project.get("voice") and style.get("voice_mode") != "off"
-        shot["narration"] = _text(values, "narration", 400, "De spreektekst") if spoken else ""
+        index = values["index"]
+        if index is not None and (type(index) is not int or not 0 <= index < len(original)):
+            raise ValueError("De gekozen scène ontbreekt in het storyboard.")
+        base = template["scenes"][index] if index is not None else blank
+        specs.append(base | {key: values[key] for key in keys if key in values})
+    template.update(make_blueprint(template | {"scene_specs": specs}, previous=template))
+    shots, edits, sources = [], [], []
+    for number, (style, values) in enumerate(zip(template["scenes"], rows, strict=True), 1):
+        index = values["index"]
+        if index is None:
+            shot = {"source": "graphic", "subject": style["name"]}
+            row = graphic_edit()
+        else:
+            shot = original[index].copy()
+            row = edit["scenes"][index].copy() if edit else shot
+        for field in ("title", "line", "narration"):
+            shot[field] = text(values.get(field, row.get(field, shot.get(field, ""))), "De scènetekst")
+        if style["screen_mode"] == "fixed":
+            style.update(title=shot["title"], line=shot["line"])
+        if style["voice_mode"] == "fixed":
+            style["speech"] = shot["narration"]
+        changed = _update_media(shot, style["source"], values)
+        reuse = index is not None and not changed and existing_shot(root, shot)
+        sources.append(index + 1 if reuse else None)
+        shot["id"] = number
+        shots.append(shot)
         if edit:
-            continue
-        shot["visual"] = _text(values, "visual", 4000, "De beeldregie")
-        if shot["source"] in ("web", "ai") and not existing_shot(root, shot):
-            description = _text(values, "description", 32000, "De beeldopdracht")
-            if not description:
-                raise ValueError(f"Vul de beeldopdracht van scène {i + 1} in.")
-            if shot["source"] == "ai":
-                shot["image_prompt"] = description
-            elif description != shot["query"]:
-                shot.update(query=description, alternate=description, subject=description)
-    target["caption"] = _text(cmd, "caption", 6000, "De caption")
-    tags = _text(cmd, "hashtags", 1000, "De hashtags").split()
-    if any(not re.fullmatch(r"#?\w+", tag) for tag in tags):
-        raise ValueError("Scheid hashtags met spaties en gebruik geen leestekens.")
-    target["hashtags"] = list(dict.fromkeys("#" + tag.lstrip("#") for tag in tags))
-    extra = cmd.get("extra")
-    if type(extra) is not int or not 0 <= extra <= 16:
-        raise ValueError("Kies een limiet van 0 tot en met 16 extra AI-beelden.")
-    target["max_extra_ai"] = extra
+            if not reuse:
+                row.update(graphic_edit())
+            row.update({key: shot[key] for key in ("title", "line", "narration")})
+            row.update({key: style[key] for key in (
+                "frames", "motion", "layout", "screen_mode", "voice_mode", "text_position",
+            )})
+            edits.append(row)
+    board["scenes"] = shots
     if edit:
-        # Keep the existing crop, photo and voice cache on a retry.
-        save(root / "edit.json", edit)
-    else:
-        board["copy_origin"] = "approved"
-        save(root / "storyboard.json", board)
+        edit["scenes"] = edits
+    current = edit or board
+    caption = text(cmd.get("caption", current["caption"]), "De caption")
+    tags = text(cmd.get("hashtags", " ".join(current["hashtags"])), "De hashtags").split()
+    hashtags = list(dict.fromkeys("#" + tag.lstrip("#") for tag in tags if tag.lstrip("#")))
+    music = music_settings(board | cmd)
+    voice = check_voice(cmd.get("voice", project.get("voice", "")))
+    finishing = text(cmd.get("finishing", board.get("finishing", project.get("finishing", ""))), "De nabewerking")
+    template.update(voice=voice, finishing=finishing, **music)
+    settings = materialize(template)
+    if project["mode"] not in ("auto", "hybrid"):
+        project["mode"] = settings["mode"]
+    project.update(width=settings["width"], height=settings["height"],
+                   voice=voice, finishing=finishing, duration=settings["duration"], **music)
+    board.update(copy_origin="approved", caption=caption, hashtags=hashtags, finishing=finishing, **music)
+    if edit:
+        edit.update(caption=caption, hashtags=hashtags)
+    _commit(root, board, project, edit, sources, len(original))

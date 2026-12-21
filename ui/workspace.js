@@ -1,4 +1,4 @@
-// Local project browser, post settings and reusable types.
+// Project browser, posts, post types and reusable blueprints.
 function createWorkspace({
   root,
   $,
@@ -31,7 +31,7 @@ function createWorkspace({
     }
     return postIndex.get(id);
   }
-  const typeById = (id) => space().types.find((p) => p.id === id);
+  const blueprintById = (id) => space().blueprints.find((p) => p.id === id);
   const statuses = { concept: "Concept", ingepland: "Ingepland", geplaatst: "Geplaatst" };
   const picker = createVoicePicker({
     $, $$, icon, esc, btn,
@@ -46,13 +46,13 @@ function createWorkspace({
     "1920x1080": "YouTube-advertentie · 16:9",
     custom: "Eigen afmetingen",
   };
-  const sources = { hybrid: "Hybrid · AI en web", web: "Alleen webfoto’s", ai: "Alleen AI-beelden" };
+  const sources = { auto: "AI kiest vrij", hybrid: "Hybrid · AI en web", web: "Alleen webfoto’s", ai: "Alleen AI-beelden", graphic: "Grafisch" };
   const opt = (items, value) =>
     Object.entries(items)
       .map(([v, n]) => `<option value="${esc(v)}" ${v === value ? "selected" : ""}>${esc(n)}</option>`)
       .join("");
-  const input = (key, label, value, max = 80, holder = "") =>
-    `<div class="field"><label for="${key}">${label}</label><input id="${key}" value="${esc(value)}" maxlength="${max}" placeholder="${esc(holder)}"></div>`;
+  const input = (key, label, value, holder = "") =>
+    `<div class="field"><label for="${key}">${label}</label><input id="${key}" value="${esc(value)}" placeholder="${esc(holder)}"></div>`;
   const select = (key, label, items, value) =>
     `<div class="field"><label for="${key}">${label}</label><select id="${key}">${opt(items, value)}</select></div>`;
   const button = (action, key, content, cls = "flat", title = "") =>
@@ -61,18 +61,18 @@ function createWorkspace({
   const pageSize = 24;
   const covers = new Map();
   let page = 0, loadingCovers = null, requestedPost = null;
-  let folder = "",
+  let groupFilter = "",
     lastProject = "",
     jobFilter = "",
-    createAfter = false,
+    removal = null,
     filter = "",
     section = "posts",
     returnScroll = null,
     editing = null,
-    editingType = null,
+    editingBlueprint = null,
     sceneEditor = null,
     version = "draft",
-    queuedCapture = "";
+    queuedCapture = null;
   const ratio = (w, h) => {
     const gcd = (a, b) => (b ? gcd(b, a % b) : a);
     const unit = gcd(w, h);
@@ -94,28 +94,35 @@ function createWorkspace({
   };
   const dimensions = (p) => `${ratio(p.width, p.height)} · ${durationLabel(p.duration)}`;
   const info = (p) => dimensions(p) + (p.voice ? " · " + esc(picker.label(p.voice)) : "");
-  const groupById = (id) => space().groups.find((g) => g.id === id);
-  const groupNames = () => Object.fromEntries(space().groups.map((g) => [g.id, g.name]));
-  const groupPicker = (id) => select("group", "Posttype", groupNames(), id);
+  const groupById = (id) => space().post_types.find((g) => g.id === id);
+  const groupNames = () => Object.fromEntries(space().post_types.map((g) => [g.id, g.name]));
+  const groupPicker = (id) => select("group", "Posttype", { "": "Zonder posttype", ...groupNames() }, id || "");
+  const groupLabel = (id) => groupById(id)?.name || "Zonder posttype";
+  const selectedGroup = () => groupById(groupFilter)?.id || null;
   const week = ["Maandag", "Dinsdag", "Woensdag", "Donderdag", "Vrijdag", "Zaterdag", "Zondag"];
   const colors = ["#ff987e", "#82d2c1", "#b2a1ed", "#8bbdff", "#e1bb73", "#e99cb9", "#a4cb85"];
   const dot = (id) =>
-    `<span class="dot" style="background:${colors[space().groups.findIndex((g) => g.id === id) % colors.length] || colors[0]}"></span>`;
+    `<span class="dot" style="background:${colors[space().post_types.findIndex((g) => g.id === id) % colors.length] || "var(--dim)"}"></span>`;
   const jobNames = {
     design: "Blueprint ontwerpen",
     redesign: "Blueprint aanpassen",
     plan: "Storyboard",
     produce: "Volledige post",
     revise: "Wijziging met prompt",
+    revoice: "Stemvariant",
     build: "Productie",
     render: "Montage renderen",
     image: "AI-beeld",
     text: "Scènetekst",
     script: "Spreektekst",
-    search: "Webfoto’s",
+    search: "Media zoeken",
   };
   const states = { running: "Bezig", pending: "In wachtrij", succeeded: "Geslaagd", failed: "Mislukt" };
   const live = (job) => ["running", "pending"].includes(job.state);
+  const producing = (job) => job?.action === "produce" || job?.action === "build";
+  const canPreview = (post, job) =>
+    post?.stage === "plan" && producing(job) && (live(job) || job.state === "failed");
+  const previewLabel = (job) => live(job) ? "Montage volgen" : "Montage bekijken";
   const jobs = () => current().cfg.queue || [];
   let indexedQueue, queueProject;
   const activeJobs = new Map(), latestJobs = new Map();
@@ -157,8 +164,8 @@ function createWorkspace({
     const list = discarded().map((p) => {
       const expiry = new Date(p.expires_at);
       const date = expiry.toLocaleString("nl-NL", { dateStyle: "medium", timeStyle: "short" });
-      return `<div class="trashRow">${dot(p.folder)}
-        <div><strong>${esc(p.title)}</strong><small>${esc(groupById(p.folder)?.name)} · ${statuses[p.status]}</small>
+      return `<div class="trashRow">${dot(p.post_type_id)}
+        <div><strong>${esc(p.title)}</strong><small>${esc(groupLabel(p.post_type_id))} · ${statuses[p.status]}</small>
           <small>Wordt definitief verwijderd op ${esc(date)}</small></div>
         ${expiry <= new Date() ? "<small>Wordt opgeruimd</small>" : button("restorePost", p.id, icon("undo") + "Terugzetten", "secondary", "Terugzetten · " + p.title)}
       </div>`;
@@ -171,12 +178,26 @@ function createWorkspace({
   }
   const stateTag = (j) =>
     `<span class="taskState ${j.state}">${icon({ running: "play", pending: "clock", succeeded: "check", failed: "close" }[j.state])}${states[j.state]}</span>`;
-  const typeOptions = (id) =>
-    Object.fromEntries(
-      space()
-        .types.filter((t) => t.folder === id)
-        .map((t) => [t.id, t.name]),
-    );
+  const jobLog = createJobLog({ $, emit, popup, btn, icon, esc, live, stateTag });
+  const jobTitle = (j) => j.title || (j.project_id === space().project_id && postById(j.project)?.title) || j.project || jobNames[j.action];
+  const jobCaption = (j) => `${space().projects[j.project_id]} · ${jobNames[j.action] || j.action}` +
+    (j.action === "revoice" ? " · " + picker.label(j.voice, true) : "");
+  const logKey = (j) => j.project_id + "|" + j.id;
+  function openJobResult({ id, action, project, result_version }) {
+    if (action === "design" || action === "redesign") return submit("open_design", { design_id: id });
+    const post = postById(project);
+    if (!post) return toast("Deze post is niet meer beschikbaar.", true);
+    if (action === "plan" || post.stage === "plan") return requestPost(project, showPlan);
+    if (post.stage === "ready") return emit("video", { project, version: result_version || post.version }, false);
+    requestPost(project, idea);
+  }
+  function blueprintOptions(post) {
+    const choices = { "": "Vrije opbouw" };
+    if (editing && post.blueprint_name) choices.snapshot = post.blueprint_name + " · opgeslagen versie";
+    for (const bp of space().blueprints)
+      choices[bp.id] = bp.name + " · " + groupLabel(bp.post_type_id);
+    return choices;
+  }
   function projectMark(id, name) {
     const initials = (name.match(/\p{Lu}/gu) || Array.from(name)).slice(0, 2).join("").toUpperCase();
     return `<span aria-hidden="true" class="projectMark" data-initials="${esc(initials)}"></span>`;
@@ -226,7 +247,8 @@ function createWorkspace({
       ...queue.filter((j) => !live(j)),
     ];
     const succeeded = new Map();
-    const jobKey = (job, action = job.action) => [job.project_id, job.project, action].join("|");
+    const jobKey = (job, action = job.action) =>
+      [job.project_id, job.project, action, action === "revoice" ? job.voice : ""].join("|");
     for (const job of queue) {
       if (job.state !== "succeeded") continue;
       const key = jobKey(job);
@@ -260,7 +282,7 @@ function createWorkspace({
         const detail =
           j.state === "failed"
             ? recovered ? "Bij een volgende poging geslaagd." : j.error
-            : j.state === "running"
+            : j.state === "running" || (j.action === "revoice" && j.state === "pending")
               ? j.message
               : "";
         const go = !here
@@ -273,6 +295,11 @@ function createWorkspace({
             )
           : ["design", "redesign"].includes(j.action) && j.state === "succeeded"
             ? button("openDesign", j.id, icon("layers"), "flat", "Blueprintvoorstel openen")
+          : p?.stage === "plan"
+            ? button("openStoryboard", p.id, icon("film"), "flat", "Storyboard bekijken")
+              + (canPreview(p, j) ? button("previewPlan", p.id, icon("cut"), "flat", previewLabel(j)) : "")
+          : p?.stage === "ready" && j.action === "revoice"
+            ? button("allVersions", p.id, icon("history"), "flat", "Versies bekijken")
           : p && !task(j.project)
             ? button(
                 "enter",
@@ -282,7 +309,17 @@ function createWorkspace({
                 p.stage === "ready" ? "Montage openen" : "Post openen",
               )
             : "";
-        return `<article class="jobRow">${stateTag(j)}<div><h3>${esc(j.title || p?.title || j.project)}</h3><div class="fine">${esc(space().projects[j.project_id])} · ${esc(jobNames[j.action] || j.action)}</div>${detail ? `<p class="taskDetail ${j.state}">${esc(detail)}</p>` : ""}</div><time>${esc(date)}</time><div>${go}</div></article>`;
+        const done = j.state === "succeeded";
+        const label = !done ? "Logboek openen" : j.action === "revoice" ? "Stemvariant afspelen · " + picker.label(j.voice, true)
+          : j.project ? "Post openen" : "Blueprintvoorstel openen";
+        return `<article class="jobRow">
+          ${button(done ? "jobResult" : "jobLog", logKey(j), "", "jobTarget", label + " · " + jobTitle(j))}
+          ${stateTag(j)}
+          <div><h3>${esc(jobTitle(j))}</h3><div class="fine">${esc(jobCaption(j))}</div>
+            ${detail ? `<p class="taskDetail ${j.state}">${esc(detail)}</p>` : ""}</div>
+          <time>${esc(date)}</time>
+          <div class="jobActions">${button("jobLog", logKey(j), icon("log") + "Logboek")}${go}</div>
+        </article>`;
       })
       .join("");
     return `<div class="cardline"><h1>Wachtrij</h1><div class="queueSwitch">${button("scope", "local", "Dit project", global ? "flat" : "sel")}${button("scope", "all", "Alle projecten", global ? "sel" : "flat")}</div></div>
@@ -312,7 +349,7 @@ function createWorkspace({
         status.textContent = job.state === "pending" ? "In de wachtrij" : job.message + "…";
       }
     }
-    for (const label of $$(".jobProgress")) {
+    for (const label of $$("#home [data-post] .jobProgress")) {
       const job = task(label.closest("[data-post]").dataset.post);
       if (job?.state === "running") label.textContent = job.message || "Bezig";
     }
@@ -331,24 +368,42 @@ function createWorkspace({
 
   const versionOptions = (p) => (p.versions?.length ? p.versions : ["original"]);
   function versions(p) {
+    return `<div class="versionList" data-project="${esc(p.id)}">${versionRows(p)}</div>`;
+  }
+  function versionRows(p, count) {
     const { cfg } = current();
     const inEditor = cfg.project === p.id;
     const list = versionOptions(p);
-    return `<div class="versionList">${list
+    return list.slice(0, count)
       .map((v, i) => {
         const key = p.id + "|" + v,
           picked = p.final === v;
-        const source = inEditor ? cfg.snapshots?.[v] : p.history?.[v];
+        const source = inEditor ? (v === "original" ? cfg.defaults : cfg.snapshots?.[v]) : p.history?.[v];
         const title = v === "original" ? "Origineel" : "Versie " + (list.length - i);
         const note = source?.prompt || (v === "original" ? (inEditor ? cfg.settings?.prompt : p.prompt) : "");
         return `<div class="versionRow ${picked ? "picked" : ""}">
       <div class="versionTop">${button("playVersion", key, icon("play") + title, "link", title + " afspelen")}<small>${v !== "original" ? esc(versionLabel(v)) : ""}</small>
       ${button("pickFinal", key, icon("check") + (picked ? "Definitief" : "Kies definitief"), picked ? "selectedFinal" : "flat", picked ? "Definitieve keuze wissen" : "Markeer als definitief")}</div>
+      ${source ? `<div class="fine">${icon(source.voice ? "mic" : "mute")} ${esc(picker.label(source.voice, true))}</div>` : ""}
       ${note ? `<details><summary>${esc(note.slice(0, 90))}${note.length > 90 ? "…" : ""}</summary><p>${esc(note)}</p></details>` : ""}
       <div class="variantTools">${button("fromVersion", key, icon("ai") + "Wijzig met prompt", "flat")}
+      ${button("voiceVariants", key, icon("mic") + "Stemvarianten")}
       ${inEditor ? button("loadCut", v, icon("cut") + "Laden in montage", "flat", "Kopieer naar je bewerkbare montage") : ""}</div></div>`;
       })
-      .join("")}</div>`;
+      .join("");
+  }
+  function refreshVersions() {
+    for (const list of $$("#panel:not([hidden]) .versionList, #modal .versionList")) {
+      const post = postById(list.dataset.project);
+      if (!post || versionOptions(post).length <= list.childElementCount) continue;
+      // Completed renders arrive newest first. Keep expanded notes and controls in place.
+      const prepend = (p) => {
+        if (list.isConnected)
+          list.insertAdjacentHTML("afterbegin", versionRows(p, versionOptions(p).length - list.childElementCount));
+      };
+      if (current().cfg.project === post.id) prepend(post);
+      else if (!requestedPost) requestPost(post.id, prepend);
+    }
   }
   function showVersions(p) {
     popup(
@@ -365,20 +420,29 @@ function createWorkspace({
     if (id === current().cfg.project) showVersions(postById(id));
     else requestPost(id, showVersions);
   }
-  function revisePost(p, base) {
-    const inEditor = current().cfg.project === p.id;
-    const options = inEditor ? { draft: "Huidige montage" } : {};
+  function sourceOptions(p, includeDraft = false) {
+    const options = includeDraft ? { draft: "Huidige montage" } : {};
     const list = versionOptions(p);
     list.forEach((v, i) => {
       options[v] =
         (v === "original" ? "Origineel" : "Versie " + (list.length - i) + " · " + versionLabel(v)) +
         (p.final === v ? " · Definitief" : "");
     });
+    return options;
+  }
+  function voiceVariants(p, base) {
+    const source = select("voiceBase", "Bronversie", sourceOptions(p), base || p.final || p.version || "original");
+    picker.openVariants(source, (voices) =>
+      emit("voice_variants", { project: p.id, version: val("voiceBase"), voices }, false),
+    );
+  }
+  function revisePost(p, base) {
+    const inEditor = current().cfg.project === p.id;
     popup(
       "Wijzigen met prompt",
       `<p class="description">${esc(p.title)}</p>` +
-        select("revisionBase", "Begin met", options, base || (inEditor ? "draft" : p.version)) +
-        `<div class="field"><label for="feedback">Wat wil je veranderen?</label><textarea rows="7" maxlength="32000" id="feedback" placeholder="Zet de titel van scène 3 bovenaan. Zoom iets verder naar links en maak de laatste zin van de caption persoonlijker. Laat de rest gelijk."></textarea></div>
+        select("revisionBase", "Begin met", sourceOptions(p, inEditor), base || (inEditor ? "draft" : p.version)) +
+        `<div class="field"><label for="feedback">Wat wil je veranderen?</label><textarea rows="7" id="feedback" placeholder="Zet de titel van scène 3 bovenaan. Zoom iets verder naar links en maak de laatste zin van de caption persoonlijker. Laat de rest gelijk."></textarea></div>
       <p class="description">Codex past de gekozen versie aan en zet een nieuwe render in de wachtrij. De andere versies, je montage en je definitieve keuze blijven behouden.</p>`,
       button("submitRevision", p.id, icon("ai") + "Variant renderen", "primary"),
     );
@@ -424,21 +488,29 @@ function createWorkspace({
       key = p.id;
     const job = task(key);
     const latest = latestJobs.get(key);
+    const production = producing(job);
+    const preview = canPreview(p, job || latest);
+    const actionLabel = preview ? previewLabel(job || latest) : "Storyboard bekijken";
+    const previewAction = !preview ? "" : job
+      ? button("openStoryboard", key, icon("film"), "flat", "Storyboard bekijken")
+      : button("jobLog", logKey(latest), icon("log"), "flat", "Logboek openen");
     const art =
-      job && !ready
+      preview || (job && planned)
+        ? `<span class="storyOpen">${icon(preview ? "cut" : "film")}${actionLabel}</span>${stateTag(job || latest)}`
+        : job && !ready
         ? stateTag(job)
         : ready
           ? ""
           : latest?.state === "failed" ? stateTag(latest)
           : `<span>${icon(planned ? "film" : "pen")}${planned ? "Storyboard" : "Idee"}</span>`;
     const hero = button(
-      ready ? "watch" : "enter",
+      ready ? "watch" : preview ? "previewPlan" : "enter",
       key,
       art +
         (p.final ? `<span class="finalTag">${icon("check")}Definitief</span>` : "") +
         `${ready ? `<span class="overplay">${icon("play")}</span>` : ""}<small>${durationLabel(p.duration)}</small>`,
       "postArt " + p.stage + (ready ? " composed" : ""),
-      ready ? "Video bekijken · " + p.title : p.title,
+      ready ? "Video bekijken · " + p.title : planned ? actionLabel + " · " + p.title : p.title,
     );
     const date = p.when
       ? new Date(p.when).toLocaleString("nl-NL", {
@@ -457,18 +529,18 @@ function createWorkspace({
         : "";
     return `<article class="postcard" data-post="${esc(key)}">${hero}<div class="cardpad">
       <div class="cardline">${button("enter", key, esc(p.title), "postTitle")}${chip(p)}</div>
-      <div class="fine">${esc(groupById(p.folder)?.name)}${p.type_name && p.type_name !== groupById(p.folder)?.name ? " · " + esc(p.type_name) : ""} · ${info(p)}</div>
+      <div class="fine">${esc(groupLabel(p.post_type_id))}${p.blueprint_name && p.blueprint_name !== groupById(p.post_type_id)?.name ? " · " + esc(p.blueprint_name) : ""} · ${info(p)}</div>
       ${date ? `<p class="schedule">${icon("calendar")} ${esc(date)}</p>` : ""}
       ${ready ? `<div class="versionLinks">${button("revisePost", key, icon("ai") + "Wijzig met prompt", "quickChange")}${button("allVersions", key, icon("history") + "Versies · " + versionOptions(p).length, "flat")}</div>` : ""}
       <div class="cardline actionsLine">${job
-        ? button("enter", key, job.state === "running"
+        ? button(production ? "jobLog" : "jobs", production ? logKey(job) : key, job.state === "running"
           ? icon("play") + `<span class="jobProgress">${esc(job.message || "Bezig")}</span>`
-          : icon("clock") + "In wachtrij", "link", "Voortgang bekijken")
+          : icon("clock") + "In wachtrij", "link", production ? "Logboek openen" : "Voortgang bekijken")
         : button("enter", key, icon(ready ? "cut" : planned ? "film" : "pen") +
           (ready ? "Montage" : planned ? "Hervatten" : "Idee bewerken"), "link")}
-      <div>${button("variant", key, icon("copy"), "flat", "Variant maken")}${ready ? button("captureFrom", key, icon("layers"), "flat", "Blueprint maken") : ""}${more(key)}</div></div></div></article>`;
+      <div>${previewAction}${button("variant", key, icon("copy"), "flat", "Variant maken")}${ready ? button("captureFrom", key, icon("layers"), "flat", "Blueprint maken") : ""}${more(key)}</div></div></div></article>`;
   }
-  function typeCard(t) {
+  function blueprintCard(t) {
     const bars = t.scenes
       .map(
         (s) =>
@@ -477,8 +549,13 @@ function createWorkspace({
       .join("");
     return `<article class="postcard blueprintCard"><div class="typeArt">${bars}<b>${icon("layers")} ${t.scenes.length} ${t.scenes.length === 1 ? "scène" : "scènes"}</b></div>
       <div class="cardpad"><h2>${esc(t.name)}</h2>
-      <div class="fine">${esc(groupById(t.folder)?.name)} · ${info(t)} · ${t.width} × ${t.height} px</div>
-      <div class="cardline actionsLine">${button("useType", t.id, icon("plus") + "Gebruik blueprint", "link")}${button("editType", t.id, "Bewerken", "flat", "Bewerken · " + t.name)}</div></div></article>`;
+      <div class="fine">${esc(groupLabel(t.post_type_id))} · ${info(t)} · ${t.width} × ${t.height} px</div>
+      <div class="cardline actionsLine">${button("useBlueprint", t.id, icon("plus") + "Gebruik blueprint", "link")}${button("editBlueprint", t.id, "Bewerken", "flat", "Bewerken · " + t.name)}</div></div></article>`;
+  }
+  function pageHeading(title, topic, description) {
+    if (!description) return `<h1>${esc(title)}</h1>`;
+    return `<h1>${esc(title)}<button class="pageInfo" popovertarget="pageHelp" aria-label="Uitleg over ${topic}">${icon("info")}</button></h1>
+      <div id="pageHelp" popover>${esc(description)}</div>`;
   }
   function home() {
     postMenu.close();
@@ -488,19 +565,28 @@ function createWorkspace({
         `<div id="collection"><div class="collectionBody plannerBody">${planner.view()}</div></div>`;
       return;
     }
-    const { groups, posts, types } = space();
-    if (folder && !groupById(folder)) folder = "";
-    const blue = section === "types",
+    const { post_types: groups, posts, blueprints } = space();
+    if (groupFilter && groupFilter !== ":none" && !groupById(groupFilter)) groupFilter = "";
+    if (section === "postTypes") {
+      $("#home").innerHTML = `<div id="collection"><div class="collectionBody postTypesBody">${postTypesView()}</div></div>`;
+      return;
+    }
+    const blue = section === "blueprints",
       queueMode = section === "jobs";
-    const inFolder = section !== "posts" ? [] : folder ? posts.filter((p) => p.folder === folder) : posts;
+    const items = blue ? blueprints : posts;
+    const counts = new Map();
+    for (const item of items) {
+      const key = item.post_type_id || ":none";
+      counts.set(key, (counts.get(key) || 0) + 1);
+    }
+    if (groupFilter === ":none" && !counts.has(groupFilter)) groupFilter = "";
+    const activeType = selectedGroup();
+    const filtered = !groupFilter ? items : items.filter((item) => item.post_type_id === activeType);
+    const inFolder = section === "posts" ? filtered : [];
     const visible = filter ? inFolder.filter((p) => p.status === filter) : inFolder;
     if (section === "posts") page = Math.max(0, Math.min(page, Math.ceil(visible.length / pageSize) - 1));
     const shown = visible.slice(page * pageSize, (page + 1) * pageSize);
     const pagination = pager(visible.length);
-    const counts = new Map();
-    for (const item of blue ? types : posts)
-      counts.set(item.folder, (counts.get(item.folder) || 0) + 1);
-    const blueprints = types.filter((t) => !folder || t.folder === folder);
     const filters = Object.entries({ "": "Alle", ...statuses })
       .map(([key, title]) =>
         button(
@@ -515,40 +601,34 @@ function createWorkspace({
       button(
         "group",
         id,
-        `${id ? dot(id) : icon("grid")}<span>${esc(name)}</span><small>${id ? counts.get(id) || 0 : (blue ? types : posts).length}</small>`,
-        "group " + (!queueMode && folder === id ? "sel" : ""),
+        `${id ? dot(id) : icon("grid")}<span>${esc(name)}</span><small>${id ? counts.get(id) || 0 : items.length}</small>`,
+        "group " + (!queueMode && groupFilter === id ? "sel" : ""),
         name,
       );
-    const heading = folder ? esc(groupById(folder).name) : blue ? "Blueprints" : "Alle posts";
-    const help = blue
-      ? `<button class="blueprintInfo" popovertarget="blueprintHelp" aria-label="Uitleg over blueprints">${icon("info")}</button>`
-      : "";
+    const heading = groupFilter ? groupLabel(groupFilter) : blue ? "Blueprints" : "Alle posts";
+    const help = blue ? "Een blueprint is een sjabloon voor de opbouw, timing en stijl van je video." : "";
     const actions = blue
-      ? groups.length ? `<div class="postPageActions blueprintActions">
+      ? `<div class="postPageActions blueprintActions">
           ${posts.some((p) => p.stage === "ready") ? btn("selectSource", "Vanuit montage", "film", "flat") : ""}
           ${btn("newBlueprint", "Zelf maken", "plus")}
           ${btn("designPrompt", "Ontwerpen met AI", "ai", "primary")}
-        </div>` : ""
+        </div>`
       : `<div class="postPageActions">
           ${discarded().length ? btn("trash", "Prullenbak · " + discarded().length, "remove", "flat") : ""}
           ${inFolder.length ? `<button class="primary" data-action="new" id="newPost">${icon("plus")}Nieuwe post</button>` : ""}
         </div>`;
-    const titleRow = `<div class="cardline"><h1>${heading}${help}${folder ? button("editGroup", folder, icon("sliders"), "flat", "Posttype bewerken") : ""}</h1>${actions}</div>
-      ${blue ? `<div id="blueprintHelp" popover>Een blueprint bepaalt de opbouw en stijl van een reeks. Een storyboard werkt die uit voor één post.</div>` : ""}`;
+    const titleRow = `<div class="cardline">${pageHeading(heading, "blueprints", help)}${actions}</div>`;
     const content =
       () => `${inFolder.length ? `<div class="postFilters"><div class="filters">${filters}</div>${pagination}</div>` : ""}
-      <div class="postgrid">${blue ? blueprints.map(typeCard).join("") : shown.map(card).join("")}
+      <div class="postgrid">${blue ? filtered.map(blueprintCard).join("") : shown.map(card).join("")}
       ${!blue && !inFolder.length ? button("new", "", `<b>${icon("plus")}</b>Nieuwe post<small>Begin met een prompt of een blueprint</small>`, "addPost") : ""}</div>
       ${pagination}
       ${!blue && filter && inFolder.length && !visible.length ? `<div class="noitems">Geen posts met deze status. ${btn("clear", "Alle posts tonen", "right", "link")}</div>` : ""}`;
-    const empty = () =>
-      `<div class="noitems firstGroup">${icon("layers")}<h2>Je eerste posttype voor ${esc(space().projects[space().project_id])}</h2><p>Groepeer je posts per onderwerp of rubriek.</p>${btn("addGroup", "Nieuw posttype", "plus", "primary")}</div>`;
-    $("#home").innerHTML = `<aside id="groups">
-      <div class="projectLabel">Posttypes</div>
-      <div class="folderList">${groupButton("", blue ? "Alle blueprints" : "Alle posts")}${groups.map((g) => groupButton(g.id, g.name)).join("")}</div>
-      ${btn("addGroup", "Nieuw posttype", "plus", "flat addProject")}
+    $("#home").innerHTML = `<aside id="groups" aria-label="Filter op posttype">
+      <div class="folderList">${groupButton("", blue ? "Alle blueprints" : "Alle posts")}${groups.map((g) => groupButton(g.id, g.name)).join("")}
+        ${counts.has(":none") ? groupButton(":none", "Zonder posttype") : ""}</div>
     </aside>
-    <div id="collection"><div class="collectionBody">${queueMode ? '<div id="jobView"></div>' : titleRow + (groups.length ? content() : empty())}</div></div>`;
+    <div id="collection"><div class="collectionBody">${queueMode ? '<div id="jobView"></div>' : titleRow + content()}</div></div>`;
     loadCovers();
     refreshQueue();
   }
@@ -575,14 +655,14 @@ function createWorkspace({
       if (lastProject !== space().project_id) covers.clear();
       requestedPost = null;
       page = 0;
-      folder = filter = jobFilter = "";
+      groupFilter = filter = jobFilter = "";
       returnScroll = null;
       if (section !== "planner" || cfg.reply?.action !== "switch_project") {
         section = "posts";
         planner.reset();
       }
       lastProject = space().project_id;
-      queuedCapture = "";
+      queuedCapture = null;
     } else if (!isHome && !$("#home").hidden && $("#collection")) {
       returnScroll = homeScroll();
     }
@@ -613,36 +693,65 @@ function createWorkspace({
     editing = key || "";
     popup(
       key ? "Project hernoemen" : "Nieuw project",
-      input("groupName", "Projectnaam", space().projects[key] || "", 80, "Naam van je app of bedrijf"),
+      input("groupName", "Projectnaam", space().projects[key] || "", "Naam van je app of bedrijf"),
       btn("saveProject", key ? "Opslaan" : "Project aanmaken", "check", "primary"),
     );
     $("#groupName").focus();
   }
-  function groupName(key, startIdea = false) {
-    editing = key || "";
-    createAfter = startIdea;
-    const group = groupById(key);
-    const choices = typeOptions(key);
+  function postTypeCounts(id) {
+    const count = (rows) => rows.filter((item) => item.post_type_id === id).length;
+    return {
+      name: groupLabel(id),
+      posts: count(space().posts),
+      blueprints: count(space().blueprints),
+      trash: count(space().trash),
+    };
+  }
+  function postTypesView() {
+    const rows = space().post_types.map(({ id, name }) => {
+      const counts = postTypeCounts(id);
+      const link = (action, count, label) =>
+        button(action, id, `${count}${icon("right")}`, "flat typeCount", label + " · " + name);
+      return `<tr>
+        <th scope="row">${button("editGroup", id, dot(id) + "<span>" + esc(name) + "</span>", "flat typeLabel", "Bewerken · " + name)}</th>
+        <td>${link("groupPosts", counts.posts, "Posts")}</td>
+        <td>${link("groupBlueprints", counts.blueprints, "Blueprints")}</td>
+        <td><div class="typeTools">
+          ${button("editGroup", id, icon("pen"), "flat", "Bewerken · " + name)}
+          ${button("askDeleteGroup", id, icon("remove"), "flat typeDelete", "Verwijderen · " + name)}
+        </div></td>
+      </tr>`;
+    }).join("");
+    const heading = pageHeading("Posttypes", "posttypes", "Met posttypes groepeer je posts en blueprints zodat je ze makkelijk terugvindt.");
+    return `<div class="cardline">${heading}${btn("addGroup", "Nieuw posttype", "plus", "primary")}</div>
+      ${rows ? `<table class="postTypeList" aria-label="Posttypes">
+        <thead><tr><th>Naam</th><th>Posts</th><th>Blueprints</th><th aria-label="Acties"></th></tr></thead>
+        <tbody>${rows}</tbody></table>` : '<p class="noitems">Dit project heeft nog geen posttypes.</p>'}`;
+  }
+  function groupName(key) {
+    editing = key;
     popup(
       key ? "Posttype bewerken" : "Nieuw posttype",
-      (startIdea ? '<p class="description">Maak eerst een posttype aan. Daarna kun je je eerste post maken.</p>' : "") +
-        input("groupName", "Naam van dit posttype", group?.name || "", 80, "Naam van je posttype") +
-        (Object.keys(choices).length
-          ? select(
-              "defaultType",
-              "Standaardblueprint",
-              { "": "Vrije opbouw", ...choices },
-              group.default_type,
-            )
-          : "") +
-        `<details class="postDefaults"><summary>Instellingen voor vrije opbouw</summary><p class="description">Een gekozen blueprint gebruikt zijn eigen formaat, duur, beeldbron en stem.</p>${sizeFields(group?.defaults || {})}</details>` +
-        (group
-          ? select("destination", "Project", space().projects, space().project_id) +
-            `<p class="description" id="moveNotice" hidden>Alle posts en blueprints van dit posttype verhuizen mee naar het gekozen project.</p>`
-          : ""),
-      btn("saveGroup", key ? "Opslaan" : "Posttype aanmaken", "check", "primary"),
+      input("groupName", "Naam van dit posttype", groupById(key)?.name || ""),
+      (key ? button("askDeleteGroup", key, icon("remove") + "Verwijderen", "flat removePost") : "") +
+        btn("saveGroup", key ? "Opslaan" : "Posttype aanmaken", "check", "primary"),
     );
     $("#groupName").focus();
+  }
+  function askDeleteGroup(key) {
+    const counts = postTypeCounts(key);
+    removal = { post_type_id: key, confirmation: counts };
+    const number = (n, label) => `${n} ${label}${n === 1 ? "" : "s"}`;
+    const linked = [number(counts.posts, "post"), number(counts.blueprints, "blueprint")];
+    if (counts.trash) linked.push(number(counts.trash, "post") + " in de prullenbak");
+    popup(
+      "Posttype verwijderen?",
+      `<div class="typeWarning"><p>Weet je zeker dat je <strong>${esc(counts.name)}</strong> wilt verwijderen?</p>
+        <b>${linked.join(" · ")}</b>
+        <p>Posts en blueprints blijven bewaard zonder posttype. Dit posttype verdwijnt ook uit de planner.</p></div>`,
+      btn("close", "Annuleren", "", "flat") + btn("deleteGroup", "Posttype verwijderen", "remove", "danger"),
+    );
+    $("#modal .foot .flat").focus();
   }
   function weekday(day) {
     editing = day;
@@ -650,7 +759,7 @@ function createWorkspace({
       week[day] + " · Weekritme",
       `<p class="description">Kies welke posttypes elke ${week[day].toLowerCase()} terugkomen. Uitzonderingen op specifieke datums blijven behouden.</p>
     <div class="dayOptions">${space()
-      .groups.map(
+      .post_types.map(
         (g) =>
           `<label><input type="checkbox" class="dayGroup" value="${esc(g.id)}" ${g.days.includes(day) ? "checked" : ""}>${dot(g.id)}${esc(g.name)}</label>`,
       )
@@ -665,8 +774,8 @@ function createWorkspace({
     editing = p.id;
     popup(
       "Postinstellingen",
-      input("postName", "Naam van de post", p.title, 120) +
-        groupPicker(p.folder) +
+      input("postName", "Naam van de post", p.title) +
+        groupPicker(p.post_type_id) +
         select("status", "Publicatiestatus", statuses, p.status) +
         dateField(p.planned_date || "", p.status !== "concept") +
         `<div class="field" id="whenField" ${p.status === "concept" ? "hidden" : ""}><label for="when">Datum en tijd · optioneel</label><input type="datetime-local" id="when" value="${esc(p.when)}"></div>
@@ -674,78 +783,96 @@ function createWorkspace({
       removeButton(p.id) + btn("saveMeta", "Opslaan", "check", "primary"),
     );
   }
-  const moods = { silent: "Geen muziek", calm: "Rustig", bright: "Licht", pulse: "Ritmisch" };
+  function musicField(p) {
+    const track = p.music_track || "";
+    const names = new Set([...(current().cfg.music_tracks || []), track].filter(Boolean));
+    const tracks = Object.fromEntries([...names].map((name) => [name, name]));
+    return `<div id="musicControl">
+      <label class="musicSwitch" for="musicEnabled">Achtergrondmuziek
+        <input id="musicEnabled" type="checkbox" role="switch" ${p.background_music ? "checked" : ""}>
+      </label>
+      <div id="musicOptions" ${p.background_music ? "" : "hidden"}>
+        <div class="musicSelect">
+          ${select("musicTrack", "Nummer", { "": "AI laten zoeken", ...tracks }, track)}
+          <input type="file" id="musicUpload" accept="audio/*" hidden>
+          ${btn("chooseMusic", "Uploaden", "export", "secondary")}
+        </div>
+        <div class="field" id="musicDirection" ${track ? "hidden" : ""}>
+          <label for="musicPrompt">Muziekstijl · optioneel</label>
+          <textarea id="musicPrompt" rows="2" placeholder="Laat AI passende muziek kiezen">${esc(p.music_prompt || "")}</textarea>
+        </div>
+      </div>
+    </div>`;
+  }
+  function musicValues() {
+    return { background_music: $("#musicEnabled").checked, music_track: val("musicTrack"), music_prompt: val("musicPrompt") };
+  }
+  function finishingField(p) {
+    return `<div class="field"><label for="finishing">Vrije AI-regie · optioneel</label>
+      <textarea rows="3" id="finishing" placeholder="Wat moet AI zelf bouwen of aanpassen bij het renderen?">${esc(p.finishing || "")}</textarea></div>`;
+  }
   function sizeFields(p, blueprint = false) {
     const w = p.width || 1080,
       h = p.height || 1920,
       key = w + "x" + h;
     const timing = blueprint
-      ? select("bpMood", "Muziek", moods, p.mood || "calm")
-      : `<div class="timefield field"><label for="duration">Duur (sec.)</label><input type="number" id="duration" value="${p.duration || 30}" min="0.3" step="any"></div>`;
+      ? ""
+      : `<div class="timefield field"><label for="duration">Duur (sec.)</label><input type="number" id="duration" value="${p.duration || 30}" min="0" step="any"></div>`;
     return `<div class="formrow">${select("shape", "Beeldformaat", formats, formats[key] ? key : "custom")}${timing}</div>
-    <div id="pixels" class="formrow" ${formats[key] ? "hidden" : ""}>${["width", "height"].map((k, i) => `<div class="field"><label for="${k}">${i ? "Hoogte" : "Breedte"} in pixels</label><input type="number" min="360" max="2160" step="2" id="${k}" value="${i ? h : w}"></div>`).join("")}</div>
-    <div class="formrow">${picker.field("speaker", "Voice-over", p.voice ?? defaultPiper(current().cfg.voices))}${blueprint ? "" : select("reelmode", "Beeldbron", sources, p.mode || "hybrid")}</div>`;
+    <div id="pixels" class="formrow" ${formats[key] ? "hidden" : ""}>${["width", "height"].map((k, i) => `<div class="field"><label for="${k}">${i ? "Hoogte" : "Breedte"} in pixels</label><input type="number" min="2" step="2" id="${k}" value="${i ? h : w}"></div>`).join("")}</div>
+    <div class="formrow">${picker.field("speaker", "Voice-over", p.voice ?? defaultPiper(current().cfg.voices))}${blueprint ? "" : select("reelmode", "Beeldbron", sources, p.mode || "auto")}</div>${musicField(p)}${finishingField(p)}`;
   }
   function params() {
     const [width, height] =
       val("shape") === "custom" ? [+val("width"), +val("height")] : val("shape").split("x").map(Number);
     return {
       width, height, voice: val("speaker"),
-      ...($("#duration") ? { duration: +val("duration"), mode: val("reelmode") } : { mood: val("bpMood") }),
+      ...($("#duration") ? { duration: +val("duration"), mode: val("reelmode") } : {}),
+      ...musicValues(), finishing: val("finishing"),
     };
   }
-  function idea(p = {}, duplicate = false, type_id = "", date = "") {
-    if (!space().groups.length) return groupName("", true);
+  function idea(p = {}, duplicate = false, blueprint_id = "", date = "") {
     editing = duplicate ? "" : p.id || "";
     const selectedDay = section === "planner" && !p.id ? planner.defaults() : null;
     const planned = date || selectedDay?.date || (!duplicate && p.planned_date) || "";
-    const target =
-      typeById(type_id)?.folder ||
-      p.folder ||
-      selectedDay?.folder ||
-      folder ||
-      plannerGroups(space(), planned || plannerDate())[0]?.id ||
-      space().groups[0].id;
-    const choices = typeOptions(target);
-    if (editing && p.type_id && !choices[p.type_id]) choices[p.type_id] = p.type_name + " · opgeslagen";
-    const selected =
-      type_id || (p.id ? (choices[p.type_id] ? p.type_id : "") : groupById(target).default_type);
+    const target = "post_type_id" in p ? p.post_type_id
+      : blueprint_id ? blueprintById(blueprint_id)?.post_type_id
+      : selectedDay ? selectedDay.post_type_id : selectedGroup();
+    const choices = blueprintOptions(p);
+    const selected = blueprint_id || (editing && p.blueprint_name ? "snapshot" : p.blueprint_id || "");
     popup(
       duplicate ? "Variant maken" : editing ? "Postidee" : "Nieuwe post",
-      `<div class="formrow">${groupPicker(target)}${select("postType", "Blueprint", { "": "Vrije opbouw", ...choices }, selected)}</div>` +
+      `<div class="formrow">${groupPicker(target)}${select("blueprintChoice", "Blueprint", choices, selected)}</div>` +
         '<div class="formrow">' +
         input(
           "postName",
           "Titel · optioneel",
           duplicate ? "" : p.title || "",
-          120,
           "Titel van je post",
         ) +
         (!editing || p.status === "concept" ? dateField(planned) : "") +
         "</div>" +
-        `<div id="typeSpecs"></div><div class="field"><label id="briefLabel" for="brief">Prompt</label><textarea rows="7" id="brief" maxlength="32000">${esc(p.prompt)}</textarea></div>
-      <div id="customSpec">${sizeFields(p.id ? p : groupById(target).defaults || {})}</div>
-      <details class="postDefaults" id="fallbackOptions"><summary>Extra AI-beelden bij ontbrekende webfoto’s</summary><div class="field"><label for="fallback">Maximum per post bij directe productie</label><input id="fallback" type="number" value="${typeById(selected)?.max_extra_ai ?? 2}" min="0" max="16" step="1"></div></details>`,
+        `<div id="blueprintSpecs"></div><div class="field"><label id="briefLabel" for="brief">Prompt</label><textarea rows="7" id="brief">${esc(p.prompt)}</textarea></div>
+      <div id="customSpec">${sizeFields(p)}</div>`,
       (editing ? removeButton(editing) : "") +
         btn("saveIdea", "Idee opslaan", "", "flat") +
         btn("plan", "Alleen storyboard", "ai") +
         btn("produce", "Post in wachtrij", "plus", "primary"),
     );
-    updateType();
+    updateBlueprint();
   }
-  function updateType() {
-    const id = val("postType"),
-      t = typeById(id);
+  function updateBlueprint() {
+    const id = val("blueprintChoice"),
+      t = blueprintById(id);
     const original = postById(editing);
-    const s = original?.type_id && original.type_id === id ? original : t;
+    const s = id === "snapshot" ? original : t;
     $("#briefLabel").textContent = s ? "Onderwerp en aanwijzingen voor deze post" : "Prompt";
     $("#brief").placeholder = s
       ? "Waar gaat deze post over? Geef concrete details voor het storyboard."
       : "Beschrijf je onderwerp, doelgroep en sfeer.";
     $("#customSpec").hidden = !!s;
-    $("#fallbackOptions").hidden = (s?.mode || val("reelmode")) !== "hybrid";
     const counts = t ? blueprintImages(t) : "";
-    $("#typeSpecs").innerHTML = s
+    $("#blueprintSpecs").innerHTML = s
       ? `<div class="briefcard">${icon("layers")} ${t ? t.scenes.length + (t.scenes.length === 1 ? " scène · " : " scènes · ") : ""}${dimensions(s)} · ${s.width} × ${s.height} px <small>${esc(picker.label(s.voice, true))}${counts ? " · " + counts : ""}</small></div>`
       : "";
   }
@@ -753,24 +880,24 @@ function createWorkspace({
   function designPrompt() {
     popup(
       "Blueprint ontwerpen met AI",
-      groupPicker(folder || space().groups[0].id) +
-        `<div class="field"><label for="designBrief">Beschrijf de reeks</label>
-        <textarea id="designBrief" rows="9" maxlength="32000" placeholder="Wat wil je dat de kijker ervaart? Beschrijf wat elke post gemeen heeft en wat per onderwerp mag veranderen."></textarea></div>
+      groupPicker(selectedGroup()) +
+        `<div class="field"><label for="designBrief">Beschrijf je video</label>
+        <textarea id="designBrief" rows="9" placeholder="Wat wil je laten zien? Denk aan de opbouw, het tempo en de sfeer."></textarea></div>
         <div id="designStatus" role="status" aria-live="polite"></div>`,
       designButton(),
     );
     $("#designBrief").focus();
   }
   function capture(t = null, proposal = null) {
-    editingType = t;
+    editingBlueprint = t;
     version = proposal ? "new" : "draft";
     const { cfg, doc } = current();
     const base = t || proposal;
-    const target = groupById(base?.folder)?.id || queuedCapture || folder ||
-      postById(cfg.project)?.folder || space().groups[0].id;
+    const target = base && "post_type_id" in base ? base.post_type_id
+      : queuedCapture ?? selectedGroup() ?? postById(cfg.project)?.post_type_id;
     const style = base || cfg.settings.blueprint || {};
-    const specs = base ? { ...groupById(target).defaults, ...base } : {
-      ...cfg.settings, mood: style.mood, voice: doc.voice ?? cfg.settings.voice ?? "",
+    const specs = base || {
+      ...cfg.settings, ...doc,
     };
     const options = base ? null : {
       draft: "Huidige montage",
@@ -784,16 +911,16 @@ function createWorkspace({
           <button class="flat" data-action="bpAdd" id="bpAdd">${icon("plus")}Scène toevoegen</button>
         </div>
         <div id="bpMain"><div id="bpGeneral">` +
-        `<div class="formrow">${input("typeName", "Naam van de blueprint", base?.name || "")}${t ? "" : groupPicker(target)}</div>` +
+        `<div class="formrow">${input("blueprintName", "Naam van de blueprint", base?.name || "")}${groupPicker(target)}</div>` +
         (options ? select("fromVersion", "Neem de opbouw over van", options, version) : "") +
         sizeFields(specs, true) +
-        `<div class="field"><label for="instructions">Stijl en vertelwijze</label><textarea rows="6" maxlength="32000" id="instructions">${esc(style.instructions || "")}</textarea></div>
-        <div class="field"><label for="bpPublication">Instructies voor caption en hashtags</label><textarea rows="3" maxlength="8000" id="bpPublication">${esc(style.publication || "")}</textarea></div>
+        `<div class="field"><label for="instructions">Stijl en vertelwijze</label><textarea rows="6" id="instructions">${esc(style.instructions || "")}</textarea></div>
+        <div class="field"><label for="bpPublication">Instructies voor caption en hashtags</label><textarea rows="3" id="bpPublication">${esc(style.publication || "")}</textarea></div>
         </div><div id="bpFocus" hidden></div></div>
       </div>`,
       `<div id="bpTiming"></div>` +
-        (!cfg.project ? btn("saveTypeAndUse", "Opslaan en post maken", "", "flat") : "") +
-        btn("saveType", t ? "Wijzigingen opslaan" : "Blueprint opslaan", "check", "primary"),
+        (!cfg.project ? btn("saveBlueprintAndUse", "Opslaan en post maken", "", "flat") : "") +
+        btn("saveBlueprint", t ? "Wijzigingen opslaan" : "Blueprint opslaan", "check", "primary"),
     );
     editScenes(base);
     if (base) changes.mount();
@@ -810,15 +937,16 @@ function createWorkspace({
   }
   function blueprintDraft() {
     return {
-      ...params(), name: $("#typeName").value, instructions: $("#instructions").value,
+      ...params(), name: $("#blueprintName").value, instructions: $("#instructions").value,
       publication: $("#bpPublication").value, scenes: sceneEditor.save(),
     };
   }
   function loadDraft(value, focus) {
-    $("#typeName").value = value.name;
+    $("#blueprintName").value = value.name;
     $("#instructions").value = value.instructions;
     $("#bpPublication").value = value.publication;
-    $("#bpMood").value = value.mood;
+    $("#musicControl").outerHTML = musicField(value);
+    $("#finishing").value = value.finishing || "";
     picker.update($("#speaker"), value.voice);
     const key = value.width + "x" + value.height;
     $("#shape").value = formats[key] ? key : "custom";
@@ -831,34 +959,54 @@ function createWorkspace({
   const changes = createBlueprintReview({
     $, icon, esc, btn, toast, read: blueprintDraft, write: loadDraft,
     request: (data) => submit("redesign", {
-      ...data, folder: editingType?.folder || val("group"),
-      type_id: editingType?.id || "", revision_type: editingType?.revision_type,
+      ...data, post_type_id: val("group"),
+      blueprint_id: editingBlueprint?.id || "", blueprint_revision: editingBlueprint?.blueprint_revision,
     }),
     describe: (field, value) => {
       if (field === "frames") return durationLabel(value / 30);
       if (field === "palette") return value?.join(" · ");
       if (field === "voice") return picker.label(value, true);
-      if (field === "mood") return moods[value];
+      if (field === "background_music") return value ? "Aan" : "Uit";
       return sceneEditor.choices[field]?.[value] ?? value;
     },
   });
   function speech(doc) {
     $("#panel").innerHTML =
-      `<div class="cardline"><h1>Voice-over</h1>${btn("writeScript", "Spreektekst met AI", "ai", "aiBtn")}</div>
+      `<div class="cardline"><h1>Voice-over</h1><div class="cardline">
+      ${button("voiceVariants", current().cfg.project, icon("mic") + "Stemvarianten", "secondary")}
+      ${btn("writeScript", "Spreektekst met AI", "ai", "aiBtn")}</div></div>
     <div class="block">${picker.field("voice", "Stem voor deze post", doc.voice || "")}
     <p class="description">Beluister de stemmen via de stemkeuze of speel je eigen tekst per scène af. Een leeg veld laat de scène stil. De muziek wordt automatisch zachter tijdens de voice-over.</p>
     <div id="listenArea" role="status"></div></div>
     <div class="block">${doc.scenes
       .map(
         (s, i) => `<div class="speakline">
-      <span>${pad(i + 1)}</span><div><label for="line${i}">${esc(s.title)} <small> · ${seconds(s.frames)} · circa ${Math.round((s.frames / 30) * 1.9)} woorden</small></label>
-      <textarea class="narrate" rows="2" data-i="${i}" maxlength="400" id="line${i}" placeholder="Wat hoort de kijker?">${esc(s.narration)}</textarea></div>
+      <span>${pad(i + 1)}</span><div><label for="line${i}">${esc(s.title)} <small> · ${seconds(s.frames)}</small></label>
+      <textarea class="narrate" rows="2" data-i="${i}" id="line${i}" placeholder="Wat hoort de kijker?">${esc(s.narration)}</textarea></div>
       ${button("hear", i, icon("play"), "secondary", "Beluister scène " + (i + 1))}</div>`,
       )
       .join("")}</div>`;
   }
   function change(e) {
     switch (e.target.id) {
+      case "musicEnabled":
+        $("#musicOptions").hidden = !e.target.checked;
+        break;
+      case "musicTrack":
+        $("#musicDirection").hidden = !!e.target.value;
+        break;
+      case "musicUpload": {
+        const input = e.target, file = input.files[0];
+        if (!file) break;
+        const reader = new FileReader();
+        reader.onload = () => {
+          if (input.isConnected) emit("upload_music", { name: file.name, bytes: reader.result.split(",")[1] }, false);
+        };
+        reader.onerror = () => toast("Het audiobestand kon niet worden gelezen.", true);
+        reader.readAsDataURL(file);
+        input.value = "";
+        break;
+      }
       case "activeProject": {
         requestedPost = null;
         const id = val("activeProject");
@@ -868,27 +1016,8 @@ function createWorkspace({
         else if (id !== space().project_id) emit("switch_project", { target_project: id }, false);
         break;
       }
-      case "destination":
-        $("#moveNotice").hidden = val("destination") === space().project_id;
-        break;
-      case "group":
-        if ($("#postType")) {
-          const id = val("group");
-          $("#postType").innerHTML = opt(
-            { "": "Vrije opbouw", ...typeOptions(id) },
-            groupById(id)?.default_type,
-          );
-          $("#customSpec").innerHTML = sizeFields(groupById(id)?.defaults || {});
-          $("#fallback").value = typeById(val("postType"))?.max_extra_ai ?? 2;
-          updateType();
-        }
-        break;
-      case "reelmode":
-        if ($("#postType")) updateType();
-        break;
-      case "postType":
-        $("#fallback").value = typeById(val("postType"))?.max_extra_ai ?? 2;
-        updateType();
+      case "blueprintChoice":
+        updateBlueprint();
         break;
       case "shape":
         $("#pixels").hidden = val("shape") !== "custom";
@@ -907,6 +1036,14 @@ function createWorkspace({
       case "fromVersion":
         version = val("fromVersion");
         picker.update($("#speaker"), sourceCut().voice || "");
+        const cut = sourceCut();
+        const key = cut.width + "x" + cut.height;
+        $("#shape").value = formats[key] ? key : "custom";
+        $("#pixels").hidden = !!formats[key];
+        $("#width").value = cut.width;
+        $("#height").value = cut.height;
+        $("#musicControl").outerHTML = musicField(cut);
+        $("#finishing").value = sourceCut().finishing || "";
         editScenes();
         break;
     }
@@ -924,6 +1061,10 @@ function createWorkspace({
     const { cfg, doc } = current();
     if (picker.action(a, b)) return true;
     if (a.startsWith("bp") && sceneEditor) return sceneEditor.action(a, key);
+    if (a === "chooseMusic") {
+      $("#musicUpload").click();
+      return true;
+    }
     if (section === "planner" && !cfg.project && planner.action(a, b)) return true;
     switch (a) {
       case "postMenu":
@@ -963,19 +1104,40 @@ function createWorkspace({
         break;
       case "posts":
       case "planner":
-      case "types":
+      case "blueprints":
+      case "postTypes":
       case "jobs":
         section = a;
         page = 0;
-        if (a === "planner") folder = "";
+        if (a === "planner" || a === "postTypes") groupFilter = "";
         filter = jobFilter = "";
-        if (a !== "jobs" && cfg.global_queue) emit("queue_scope", { global_queue: false }, false);
         home();
         if (a === "jobs") emit("refresh", {}, false);
+        else if (cfg.global_queue) emit("queue_scope", { global_queue: false }, false);
+        else emit("poll", {}, false);
         break;
       case "olderJobs":
         emit("older_jobs", {}, false);
         return;
+      case "jobLog": {
+        const job = jobs().find((j) => logKey(j) === key);
+        if (job) jobLog.open(job, jobTitle(job), jobCaption(job));
+        break;
+      }
+      case "jobResult": {
+        const job = jobs().find((j) => logKey(j) === key);
+        if (!job) break;
+        if (job.project_id === space().project_id) openJobResult(job);
+        else emit("switch_project", {
+          target_project: job.project_id,
+          queueResult: { id: job.id, action: job.action, project: job.project, result_version: job.result_version },
+        }, false);
+        break;
+      }
+      case "olderLog":
+      case "retryLog":
+        jobLog.request(a === "olderLog");
+        break;
       case "scope":
         jobFilter = "";
         emit("queue_scope", { global_queue: key === "all" }, false);
@@ -984,8 +1146,12 @@ function createWorkspace({
         jobFilter = key;
         refreshQueue();
         break;
+      case "groupPosts":
+      case "groupBlueprints":
       case "group":
-        folder = key;
+        if (a === "groupPosts") section = "posts";
+        if (a === "groupBlueprints") section = "blueprints";
+        groupFilter = key;
         page = 0;
         if (section === "jobs") section = "posts";
         if (cfg.global_queue) emit("queue_scope", { global_queue: false }, false);
@@ -1013,19 +1179,19 @@ function createWorkspace({
         groupName(a === "editGroup" ? key : "");
         break;
       case "saveGroup":
-        submit("group_name", {
-          name: val("groupName"),
-          folder: editing,
-          default_type: val("defaultType"),
-          defaults: params(),
-          destination: val("destination") || space().project_id,
-        });
+        submit("save_post_type", { name: val("groupName"), post_type_id: editing || null });
+        break;
+      case "askDeleteGroup":
+        askDeleteGroup(key);
+        break;
+      case "deleteGroup":
+        submit("delete_post_type", removal);
         break;
       case "weekday":
         weekday(+key);
         break;
       case "saveDay":
-        submit("weekday", { day: editing, folders: $$(".dayGroup:checked").map((el) => el.value) });
+        submit("weekday", { day: editing, post_type_ids: $$(".dayGroup:checked").map((el) => el.value) });
         break;
       case "new":
         idea();
@@ -1033,7 +1199,7 @@ function createWorkspace({
       case "variant":
         requestPost(key, (post) => idea(post, true));
         break;
-      case "useType":
+      case "useBlueprint":
         idea({}, false, key);
         break;
       case "saveIdea":
@@ -1043,16 +1209,28 @@ function createWorkspace({
           post: editing,
           title: val("postName"),
           planned_date: val("plannedDate"),
-          folder: val("group"),
-          type_id: val("postType"),
+          post_type_id: val("group"),
+          blueprint_id: val("blueprintChoice") === "snapshot" ? null : val("blueprintChoice") || null,
+          keep_snapshot: val("blueprintChoice") === "snapshot",
           prompt: val("brief"),
-          ...(a === "produce" && !$("#fallbackOptions").hidden ? { extra: +val("fallback") } : {}),
           ...params(),
         });
         break;
+      case "openStoryboard":
+        requestPost(key, showPlan);
+        break;
+      case "previewPlan":
+        open(key);
+        break;
       case "enter": {
         const post = postById(key);
-        if (task(key)) {
+        const job = task(key);
+        if (producing(job)) {
+          if (post.stage === "idea") jobLog.open(job, jobTitle(job), jobCaption(job));
+          else open(key);
+          break;
+        }
+        if (job && post.stage !== "plan") {
           section = "jobs";
           jobFilter = "";
           home();
@@ -1068,12 +1246,14 @@ function createWorkspace({
       case "revisePost":
         revisePost(postById(key || cfg.project));
         break;
+      case "voiceVariants":
       case "fromVersion":
       case "pickFinal":
       case "playVersion": {
         const [project, version] = key.split("|");
         const p = postById(project);
-        if (a === "fromVersion") revisePost(p, version);
+        if (a === "voiceVariants") voiceVariants(p, version);
+        else if (a === "fromVersion") revisePost(p, version);
         else if (a === "pickFinal")
           submit("final", { project, version: version === p.final ? "" : version });
         else {
@@ -1108,7 +1288,7 @@ function createWorkspace({
           status: val("status"),
           planned_date: val("plannedDate"),
           when: val("when"),
-          folder: val("group"),
+          post_type_id: val("group") || null,
         });
         break;
       case "changeBlueprint":
@@ -1121,10 +1301,10 @@ function createWorkspace({
         const brief = val("designBrief");
         if (!brief) {
           $("#designBrief").focus();
-          toast("Beschrijf eerst de reeks.", true);
+          toast("Beschrijf eerst je video.", true);
           break;
         }
-        submit("design", { brief, folder: val("group") });
+        submit("design", { brief, post_type_id: val("group") });
         break;
       }
       case "openDesign":
@@ -1143,7 +1323,7 @@ function createWorkspace({
                   button(
                     "captureFrom",
                     p.id,
-                    icon("film") + esc(groupById(p.folder).name) + " · " + esc(p.title) + icon("right"),
+                    icon("film") + esc(groupLabel(p.post_type_id)) + " · " + esc(p.title) + icon("right"),
                     "option",
                   ),
                 )
@@ -1152,23 +1332,23 @@ function createWorkspace({
         break;
       }
       case "captureFrom":
-        queuedCapture = folder || postById(key).folder;
+        queuedCapture = selectedGroup() || postById(key).post_type_id || "";
         close();
         open(key);
         break;
       case "capture":
         capture();
         break;
-      case "editType":
-        capture(typeById(key));
+      case "editBlueprint":
+        capture(blueprintById(key));
         break;
-      case "saveTypeAndUse":
-      case "saveType": {
-        const t = editingType;
-        if (!val("typeName")) {
+      case "saveBlueprintAndUse":
+      case "saveBlueprint": {
+        const t = editingBlueprint;
+        if (!val("blueprintName")) {
           sceneEditor.action("bpSelect", "-1");
           toast("Geef de blueprint een naam.");
-          $("#typeName").focus();
+          $("#blueprintName").focus();
           break;
         }
         const fromPost = !t && version !== "new";
@@ -1177,12 +1357,12 @@ function createWorkspace({
           "blueprint",
           {
             ...settings,
-            folder: t?.folder || val("group"),
-            type_id: t?.id || "",
-            revision_type: t?.revision_type,
+            post_type_id: val("group"),
+            blueprint_id: t?.id || "",
+            blueprint_revision: t?.blueprint_revision,
             ...(fromPost ? { post: cfg.project, version, snapshot: version === "original" ? cfg.originalRevision : sourceCut().snapshot } : {}),
             scene_specs: scenes,
-            use_after_save: a === "saveTypeAndUse",
+            use_after_save: a === "saveBlueprintAndUse",
           },
           fromPost,
         );
@@ -1205,7 +1385,7 @@ function createWorkspace({
       case "writeScript":
         popup(
           "Spreektekst met AI",
-          `<div class="field"><label for="direction">Extra regie · optioneel</label><textarea rows="6" maxlength="32000" id="direction" placeholder="Vertel alsof je zelf op pad bent. Korte, levendige zinnen."></textarea></div><p class="description">Codex gebruikt de postprompt en je huidige scèneteksten. Je kunt de nieuwe zinnen aanpassen of ongedaan maken. Dezelfde opdracht hergebruikt de bewaarde tekst.</p>
+          `<div class="field"><label for="direction">Extra regie · optioneel</label><textarea rows="6" id="direction" placeholder="Vertel alsof je zelf op pad bent. Korte, levendige zinnen."></textarea></div><p class="description">Codex gebruikt de postprompt en je huidige scèneteksten. Je kunt de nieuwe zinnen aanpassen of ongedaan maken. Dezelfde opdracht hergebruikt de bewaarde tekst.</p>
         <label><input type="checkbox" id="fresh"> Ook bij dezelfde opdracht een nieuwe tekst schrijven</label>`,
           btn("generateScript", "Schrijf voice-over", "ai", "primary"),
         );
@@ -1220,6 +1400,15 @@ function createWorkspace({
   }
   function reply(r, command) {
     const { cfg } = current();
+    if (r.action === "upload_music") {
+      const field = $("#musicTrack");
+      if (field && command.project_id === space().project_id) {
+        field.add(new Option(r.track, r.track, true, true));
+        $("#musicDirection").hidden = true;
+      }
+      return;
+    }
+    if (r.action === "job_log") return jobLog.reply(r, command);
     if (r.action === "post_covers") {
       if (loadingCovers?.id !== command.id) return;
       const { versions } = loadingCovers;
@@ -1253,19 +1442,18 @@ function createWorkspace({
         if ($("#bpChange[open] #changeStatus")?.dataset.opening !== command.design_id) return;
         changes.review(r);
       } else {
-        if (!space().groups.length) return toast("Maak eerst een posttype aan.", true);
-        const type = typeById(r.type_id);
-        const same = type && type.revision_type === r.revision_type;
-        if (same) capture(type);
-        else capture(null, { ...r.original, folder: r.proposal.folder });
+        const bp = blueprintById(r.blueprint_id);
+        const same = bp && bp.blueprint_revision === r.blueprint_revision;
+        if (same) capture(bp);
+        else capture(null, { ...r.original, post_type_id: r.proposal.post_type_id });
         loadDraft(r.original, r.focus);
-        changes.review(r, r.type_id && !same);
+        changes.review(r, r.blueprint_id && !same);
       }
       return;
     }
     if (r.action === "design") {
       const status = $("#designStatus");
-      if (!status || val("designBrief") !== command.brief || val("group") !== command.folder) {
+      if (!status || val("designBrief") !== command.brief || val("group") !== command.post_type_id) {
         toast("Ontwerp toegevoegd aan de wachtrij");
         return;
       }
@@ -1277,9 +1465,7 @@ function createWorkspace({
     }
     if (r.action === "open_design") {
       if (command.automatic && $("#designStatus")?.dataset.opening !== command.design_id) return;
-      if (!space().groups.length) return toast("Maak eerst een posttype aan.", true);
       capture(null, r.proposal);
-      if (command.automatic && r.tokens != null) toast(`Ontwerp · ${r.tokens.toLocaleString("nl-NL")} tokens · API-schatting $${r.estimated_usd.toFixed(4)}`);
       return;
     }
     if (r.action === "trash_post" || r.action === "restore_post") {
@@ -1298,29 +1484,38 @@ function createWorkspace({
       toast(r.final ? "Definitieve versie gekozen" : "Definitieve keuze gewist");
       return;
     }
-    if (r.action === "revise") {
+    if (r.action === "revise" || r.action === "voice_variants") {
       close();
       if (!cfg.project) refreshHome();
-      toast("Wijziging toegevoegd aan de wachtrij");
+      const what = r.action === "revise" ? "Wijziging" : r.count === 1 ? "1 stemvariant" : r.count + " stemvarianten";
+      toast(what + " toegevoegd aan de wachtrij");
       return;
     }
-    if (r.action === "open" && queuedCapture && cfg.project) {
+    if (r.action === "open" && queuedCapture !== null && cfg.project) {
       capture();
-      queuedCapture = "";
+      queuedCapture = null;
       return;
     }
     if (["refresh", "poll", "queue_scope"].includes(r.action)) {
+      if (!cfg.delta) refreshVersions();
       if (!cfg.project && section !== "jobs" && !cfg.delta) {
         refreshHome();
         if (!$("#shade").hidden && $("#trashList")) showTrash();
       }
       return;
     }
+    if (r.action === "save_post_type" || r.action === "delete_post_type") {
+      if (groupFilter === r.deleted_post_type_id) groupFilter = "";
+      close();
+      removal = null;
+      refreshHome();
+      toast(r.deleted_post_type_id ? "Posttype verwijderd" : `Posttype opgeslagen · ${groupLabel(r.post_type_id)}`);
+      return;
+    }
     if (
       ![
         "switch_project",
         "project_name",
-        "group_name",
         "weekday",
         "calendar_exception",
         "metadata",
@@ -1337,40 +1532,36 @@ function createWorkspace({
     // Saving an existing item must leave the originating list and its filters intact.
     const editingPost =
       r.action === "build" || (command.post && ["metadata", "idea", "plan", "produce"].includes(r.action));
-    const stayInBlueprints = section === "types" && r.action === "blueprint";
-    if (r.folder && !stayInPlanner && !stayInBlueprints && !editingPost) folder = r.folder;
+    const stayInBlueprints = section === "blueprints" && r.action === "blueprint";
+    if (groupFilter && "post_type_id" in r && !stayInPlanner && !stayInBlueprints && !editingPost)
+      groupFilter = r.post_type_id || ":none";
     close();
     if (r.action === "blueprint") {
-      section = "types";
+      section = "blueprints";
       if (!cfg.project) refreshHome();
       else open("");
-      if (command.use_after_save && !cfg.project) idea({}, false, r.type_id);
-      else toast("Blueprint opgeslagen · 0 tokens");
+      if (command.use_after_save && !cfg.project) idea({}, false, r.blueprint_id);
+      else toast("Blueprint opgeslagen");
     } else if (r.action !== "script") {
       if (!editingPost) {
         page = 0;
-        const stayInTypes = section === "types" && r.action === "group_name";
-        if (!stayInPlanner && !stayInTypes && r.action !== "weekday") section = "posts";
+        if (!stayInPlanner && r.action !== "weekday") section = "posts";
         filter = "";
       }
       if (cfg.global_queue && section !== "jobs") emit("queue_scope", { global_queue: false }, false);
       if (editingPost && !cfg.project) refreshHome();
       else setup();
-      if (r.action === "group_name" && createAfter) {
-        createAfter = false;
-        idea();
-        return;
-      }
+      if (r.action === "switch_project" && command.queueResult) return openJobResult(command.queueResult);
       if (["plan", "produce", "build"].includes(r.action))
         toast((r.action === "plan" ? "Storyboard" : "Productie") + " toegevoegd aan de wachtrij");
-      else if (r.action !== "switch_project") toast("Opgeslagen · 0 tokens");
+      else if (r.action !== "switch_project") toast("Opgeslagen");
     }
   }
   return {
     setup,
     home,
     refreshHome,
-    speech,
+    speech, musicField, musicValues, finishingField, voiceField: picker.field, select,
     change,
     action,
     reply,

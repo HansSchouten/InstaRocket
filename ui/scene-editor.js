@@ -1,12 +1,14 @@
 // Camera, wording and sources belong to the scene and travel with it when moved.
 function blueprintImages(template) {
-  let ai = 0, web = 0, graphic = 0;
+  let ai = 0, web = 0, graphic = 0, custom = 0;
   for (const scene of template.scenes) {
-    if (scene.source === "graphic") graphic++;
+    if (scene.source === "custom") custom++;
+    else if (scene.source === "graphic") graphic++;
     else if (scene.source === "ai") ai++;
     else if (scene.source === "web") web++;
   }
   return [
+    custom && (custom === 1 ? "1 vrije scène" : custom + " vrije scènes"),
     ai && (ai === 1 ? "1 AI-beeld" : ai + " AI-beelden"),
     web && (web === 1 ? "1 webfoto" : web + " webfoto’s"),
     graphic && (graphic === 1 ? "1 grafische scène" : graphic + " grafische scènes"),
@@ -17,11 +19,11 @@ function createSceneEditor({ $, icon, esc, select, pad, toast }, cut, type, cfg)
   const fps = 30;
   const template = type || cfg.settings?.blueprint;
   const sources = {
-    graphic: "Grafisch · zonder media", web: "Webfoto", ai: "AI-beeld",
+    custom: "Vrije AI-productie", graphic: "Grafisch", web: "Webfoto", ai: "AI-beeld",
   };
   const layouts = {
     cover: "Openingsbeeld", standard: "Titel links", center: "Titel gecentreerd",
-    quote: "Citaat", caption: "Tekst in kader", countdown: "Aftellen", clean: "Zonder tekst",
+    quote: "Citaat", caption: "Tekst in kader", clean: "Minimalistisch",
   };
   const motions = { auto: "Automatisch", still: "Stilstaand", in: "Inzoomen", out: "Uitzoomen" };
   const transitions = { cut: "Direct", fade: "Overvloeien", smoothleft: "Naar links", smoothup: "Omhoog", hblur: "Vervagen" };
@@ -31,7 +33,7 @@ function createSceneEditor({ $, icon, esc, select, pad, toast }, cut, type, cfg)
   const sceneName = (index) => "Scène " + pad(index + 1);
   const blank = (index) => ({
     index: null, name: sceneName(index), frames: 4 * fps, role: "", visual: "",
-    source: "web", layout: "standard", motion: "auto", transition: "cut", text_position: "auto",
+    source: "custom", layout: "standard", motion: "auto", transition: "cut", text_position: "auto",
     screen_mode: "ai", kicker: "", onscreen: "", title: "", line: "",
     voice_mode: "ai", narration: "", speech: "", palette: [],
   });
@@ -48,19 +50,21 @@ function createSceneEditor({ $, icon, esc, select, pad, toast }, cut, type, cfg)
     row.motion = scene.motion || row.motion;
     row.text_position = scene.text_position || row.text_position;
     if (!type && !row.palette.length) delete row.palette; // Derive it from the captured image at save time.
-    if (!type && ["web", "ai"].includes(row.source)) {
+    if (!type) {
       const photo = cfg.library?.[scene.file];
-      const generated = photo?.kind === "ai" && (photo.added || photo.uid !== scene.uid);
-      row.source = scene.source || (generated ? "ai" : cfg.shots?.[sourceIndex]?.source || "web");
+      row.source = scene.source === "custom" ? "custom" : scene.file === null ? "graphic" : photo ? (photo.kind === "ai" ? "ai" : "web") : scene.source || row.source;
+      for (const key of ["layout", "screen_mode", "voice_mode", "transition", "palette", "kicker", "visual"]) {
+        if (scene[key] != null) row[key] = scene[key];
+      }
+      if (row.screen_mode === "fixed") Object.assign(row, { title: scene.title, line: scene.line });
+      if (row.voice_mode === "fixed") row.speech = scene.narration || "";
     }
-    if (!Object.hasOwn(sources, row.source)) row.source = "web";
+    if (!Object.hasOwn(sources, row.source)) row.source = "custom";
     if (!Object.hasOwn(layouts, row.layout)) row.layout = "standard";
-    if (row.layout === "clean") row.screen_mode = "off";
     return row;
   });
   if (!rows.length) rows.push(blank(0));
   const palettes = rows.map((row) => row.palette);
-  const screenModes = new WeakMap();
   let active = -1;
 
   const secondFormat = new Intl.NumberFormat("nl-NL", { minimumIntegerDigits: 2, maximumFractionDigits: 2 });
@@ -78,10 +82,10 @@ function createSceneEditor({ $, icon, esc, select, pad, toast }, cut, type, cfg)
   }
   function setLength(input, commit) {
     const frames = Math.round(input.valueAsNumber * fps);
-    if (!Number.isSafeInteger(frames) || input.valueAsNumber < 0.3) {
+    if (!Number.isSafeInteger(frames) || frames < 1) {
       if (commit) {
         input.value = +(rows[active].frames / fps).toFixed(2);
-        toast("Een scène duurt minimaal 0,3 seconden.", true);
+        toast("Een scène duurt minimaal één frame.", true);
       }
       return;
     }
@@ -117,7 +121,8 @@ function createSceneEditor({ $, icon, esc, select, pad, toast }, cut, type, cfg)
   }
   function renderPalette() {
     const row = rows[active], palette = row.palette || [];
-    const colors = palette.length === 3 ? palette : [...palette, "#ff765c"];
+    const colors = [...palette, "#ff765c"];
+    $("#bpPalette").style.flexWrap = "wrap";
     $("#bpPalette").innerHTML = colors.map((color, i) => {
       const add = i === palette.length;
       const label = add ? "Kleur toevoegen" : "Kleur " + (i + 1) + " wijzigen";
@@ -131,18 +136,18 @@ function createSceneEditor({ $, icon, esc, select, pad, toast }, cut, type, cfg)
 
   function renderScene() {
     const row = rows[active];
-    const input = (key, label, limit) => `<div class="field"><label for="bp-${key}">${label}</label>
-      <input id="bp-${key}" maxlength="${limit}" value="${esc(row[key])}"></div>`;
-    const area = (key, label, max = 4000, lines = 2) =>
-      `<textarea id="bp-${key}" aria-label="${label}" rows="${lines}" maxlength="${max}">${esc(row[key])}</textarea>`;
+    const area = (key, label, lines = 2) =>
+      `<textarea id="bp-${key}" aria-label="${label}" rows="${lines}">${esc(row[key])}</textarea>`;
+    const field = (key, label) => `<div class="field"><label for="bp-${key}">${label}</label>
+      ${area(key, label, 1)}</div>`;
     const selector = (key, label) => `<div class="bpModeHeading"><h3>${label}</h3>
       <div class="bpSwitch" role="group" aria-label="${label}">${Object.entries(modes).map(([v, name]) =>
         `<button data-action="bpMode" data-key="${key}" data-mode="${v}" aria-pressed="${row[key] === v}">${name}</button>`
       ).join("")}</div></div>`;
     focus.innerHTML = `<div class="bpTop">
-      ${input("name", "Scènenaam", 80)}
+      <div class="field"><label for="bp-name">Scènenaam</label><input id="bp-name" value="${esc(row.name)}"></div>
       <div class="field"><label for="bpSeconds">Duur (sec.)</label>
-        <input type="number" step="any" min="0.3" required id="bpSeconds" value="${+(row.frames / fps).toFixed(2)}"></div>
+        <input type="number" step="any" min="${+(1 / fps).toFixed(2)}" required id="bpSeconds" value="${+(row.frames / fps).toFixed(2)}"></div>
       <div class="bpTools">
         ${tool("bpUp", "up", "Omhoog verplaatsen (Alt + ↑)", !active)}
         ${tool("bpDown", "down", "Omlaag verplaatsen (Alt + ↓)", active === rows.length - 1)}
@@ -157,26 +162,26 @@ function createSceneEditor({ $, icon, esc, select, pad, toast }, cut, type, cfg)
       ${active ? select("bp-transition", "Inkomende overgang", transitions, row.transition) : ""}
     </div>
     <div class="bpPair">
-      <div class="field"><label for="bp-role">Rol van de scène</label>${area("role", "Rol van de scène", 300, 3)}</div>
+      <div class="field"><label for="bp-role">Rol van de scène</label>${area("role", "Rol van de scène", 3)}</div>
       <div class="field"><div class="bpVisualHeading"><label for="bp-visual">Beeldregie</label>
-        <div id="bpPalette" role="group" aria-label="Kleurenpalet"></div></div>${area("visual", "Beeldregie", 4000, 3)}</div>
+        <div id="bpPalette" role="group" aria-label="Kleurenpalet"></div></div>${area("visual", "Beeldregie", 3)}</div>
     </div>
     <div class="bpBlock">
       ${selector("screen_mode", "Schermtekst")}
       <div id="bpScreen">
         <div class="bpPair" id="bpLabels">
-          ${input("kicker", "Bovenregel", 80)}
+          ${field("kicker", "Bovenregel")}
           ${select("bp-text_position", "Tekstpositie", positions, row.text_position)}
         </div>
         ${area("onscreen", "Instructie voor de schermtekst")}
-        <div class="bpPair" id="bpTitles">${input("title", "Titel", 43)}${input("line", "Tweede regel", 80)}</div>
+        <div class="bpPair" id="bpTitles">${field("title", "Titel")}${field("line", "Tweede regel")}</div>
       </div>
     </div>
     <div class="bpBlock">
       ${selector("voice_mode", "Voice-over")}
       <button class="link" id="bpVoiceHint" data-action="bpSelect" data-key="-1">Kies een stem bij Algemeen</button>
       ${area("narration", "Instructie voor de voice-over")}
-      ${area("speech", "Letterlijke spreektekst", 400)}
+      ${area("speech", "Letterlijke spreektekst")}
     </div>`;
     renderPalette();
     syncModes();
@@ -188,7 +193,6 @@ function createSceneEditor({ $, icon, esc, select, pad, toast }, cut, type, cfg)
       b.setAttribute("aria-pressed", row[b.dataset.key] === b.dataset.mode);
     $("#bp-layout").value = row.layout;
     $("#bpScreen").hidden = row.screen_mode === "off";
-    $("#bp-text_position").closest(".field").hidden = ["clean", "countdown"].includes(row.layout);
     $("#bp-onscreen").hidden = row.screen_mode !== "ai";
     $("#bpTitles").hidden = row.screen_mode !== "fixed";
     $("#bpVoiceHint").hidden = !!$("#speaker").value || row.voice_mode === "off";
@@ -228,7 +232,7 @@ function createSceneEditor({ $, icon, esc, select, pad, toast }, cut, type, cfg)
         rows.splice(active, 1);
         show(Math.min(active, rows.length - 1));
       } else if (name === "bpDuplicate") {
-        rows.splice(active + 1, 0, { ...row, index: type ? null : row.index, name: row.name.slice(0, 72) + " (kopie)" });
+        rows.splice(active + 1, 0, { ...row, index: type ? null : row.index, name: row.name + " (kopie)" });
         show(active + 1, true);
       } else if (name === "bpUp" || name === "bpDown") {
         move(active, active + (name === "bpUp" ? -1 : 1));
@@ -244,8 +248,6 @@ function createSceneEditor({ $, icon, esc, select, pad, toast }, cut, type, cfg)
     if (!b) return;
     const row = rows[active], key = b.dataset.key;
     row[key] = b.dataset.mode;
-    if (key === "screen_mode" && row.layout === "clean" && row.screen_mode !== "off")
-      row.layout = "standard";
     syncModes();
   };
   focus.oninput = ({ target }) => {
@@ -253,14 +255,6 @@ function createSceneEditor({ $, icon, esc, select, pad, toast }, cut, type, cfg)
     if (target.id === "bpSeconds") return setLength(target, false);
     if (!target.id.startsWith("bp-")) return;
     const key = target.id.slice(3);
-    if (key === "layout") {
-      if (target.value === "clean") {
-        screenModes.set(row, row.screen_mode);
-        row.screen_mode = "off";
-      } else if (row.layout === "clean") {
-        row.screen_mode = screenModes.get(row) ?? "ai";
-      }
-    }
     row[key] = target.value;
     if (key === "name") $("#bpLabel" + active).textContent = row.name.trim() || sceneName(active);
     if (key === "layout") syncModes();

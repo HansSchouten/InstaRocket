@@ -1,1 +1,1 @@
-"""Shared video timing, composition, original music and FFmpeg export."""
+"""Shared video timing, composition and FFmpeg export."""

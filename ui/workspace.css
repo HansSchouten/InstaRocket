@@ -1,4 +1,55 @@
 /* Project home */
+#ir #musicControl {
+  margin: 0 0 16px;
+  padding: 10px 0;
+  border-block: 1px solid var(--line);
+}
+#ir #musicControl .musicSwitch,
+#ir #musicControl .musicSelect {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 0;
+}
+#ir #musicControl .musicSwitch { min-height: 28px; cursor: pointer; }
+#ir #musicEnabled {
+  appearance: none;
+  cursor: pointer;
+  margin: 0;
+  border: none;
+  position: relative;
+  width: 34px;
+  height: 20px;
+  border-radius: 12px;
+  background: #454852;
+  transition: background .15s;
+}
+#ir #musicEnabled::after {
+  content: "";
+  position: absolute;
+  inset: 3px auto auto 3px;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: #fff;
+  transition: transform .15s;
+}
+#ir #musicEnabled:checked { background: var(--accent); }
+#ir #musicEnabled:checked::after { transform: translateX(14px); }
+#ir #musicControl .musicSelect { align-items: end; margin: 12px 0; }
+#ir #musicControl .field { flex: 1; min-width: 0; margin: 0; }
+#ir #musicControl select { text-overflow: ellipsis; }
+#ir #musicControl button { min-height: 42px; }
+#ir .mediaRef { display:flex; align-items:center; gap: 8px; margin-block: 8px; }
+#ir .mediaRef span { flex: 1; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+#ir #sceneSeconds { width: 64px; padding: 6px; text-align: center; }
+#ir #storyboard .storyPane > * { flex-shrink: 0; }
+#ir #storyboard .field { margin-bottom: 0; min-width: 0; }
+#ir #storyboard .storyMeta { align-items: center; }
+#ir #storyboard .cardline h3 { min-width: 0; }
+#ir #storyboard .pair { flex-shrink: 0; display: flex; }
+#ir #storyboard .pair button { padding: 6px; }
 #ir.atHome {
   height: 100dvh;
   min-height: 0;
@@ -26,7 +77,7 @@
   display: flex;
   align-items: stretch;
   height: 100%;
-  gap: 16px;
+  gap: clamp(4px, 1vw, 16px);
 }
 #ir #homeNav button {
   padding: 0 10px;
@@ -47,18 +98,10 @@
   grid-template-columns: clamp(195px, 19vw, 286px) minmax(0, 1fr);
 }
 #groups {
-  padding: 32px 16px;
+  padding: 22px 16px;
   background: #16171c;
   border-right: 1px solid var(--line);
   overflow: auto;
-}
-.projectLabel {
-  letter-spacing: 1.55px;
-  color: #a6a7b3;
-  font-size: 11px;
-  font-weight: 650;
-  text-transform: uppercase;
-  padding: 7px 4px 18px 12px;
 }
 .folderList {
   display: grid;
@@ -91,12 +134,6 @@
 }
 #ir .group.sel small {
   color: #ff927a;
-}
-#ir .addProject {
-  margin-top: 16px;
-  gap: 9px;
-  min-height: 40px;
-  padding-left: 12px;
 }
 #collection {
   overflow: auto;
@@ -170,19 +207,19 @@
 #ir #home h1 button {
   color: var(--faint);
 }
-#ir #home h1 .blueprintInfo {
+#ir #home h1 .pageInfo {
   width: 28px;
   min-height: 28px;
   padding: 0;
   border-radius: 50%;
-  anchor-name: --blueprint-info;
+  anchor-name: --page-info;
 }
-#ir #home h1 .blueprintInfo:is(:hover, :focus-visible),
-#ir #home:has(#blueprintHelp:popover-open) .blueprintInfo {
+#ir #home h1 .pageInfo:is(:hover, :focus-visible),
+#ir #home:has(#pageHelp:popover-open) .pageInfo {
   color: var(--peach);
   background: #ff765c14;
 }
-#ir #blueprintHelp {
+#ir #pageHelp {
   width: min(292px, 100vw - 24px);
   padding: 12px 15px;
   border: 1px solid #41424b;
@@ -192,8 +229,8 @@
   color: var(--ink);
 }
 @supports (top: anchor(bottom)) {
-  #ir #blueprintHelp {
-    position-anchor: --blueprint-info;
+  #ir #pageHelp {
+    position-anchor: --page-info;
     inset: auto;
     margin: 0;
     top: calc(anchor(bottom) + 7px);
@@ -287,13 +324,13 @@
   isolation: isolate;
 }
 /* Extend the edit button across the card, keeping the create action independent. */
-.blueprintCard [data-action="editType"]::after {
+.blueprintCard [data-action="editBlueprint"]::after {
   content: "";
   position: absolute;
   inset: 0;
   z-index: 1;
 }
-.blueprintCard [data-action="useType"] {
+.blueprintCard [data-action="useBlueprint"] {
   position: relative;
   z-index: 2;
 }
@@ -393,6 +430,14 @@
   background: linear-gradient(130deg, #312842, #252531);
   color: #cab5f9;
 }
+#ir .storyOpen + .taskState {
+  position: absolute;
+  left: 12px;
+  top: 12px;
+}
+#ir .postArt:hover .storyOpen {
+  color: var(--ink);
+}
 #ir .postArt:not(.ready) span {
   display: flex;
   gap: 9px;
@@ -465,9 +510,36 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
+#ir .actionsLine .link:has(.jobProgress)::after,
+#ir .taskDetail.running::after {
+  content: "";
+  display: inline-block;
+  flex: none;
+  width: 13px;
+  height: 13px;
+  box-sizing: border-box;
+  border: 2px solid color-mix(in srgb, currentColor 25%, transparent);
+  border-top-color: currentColor;
+  border-radius: 50%;
+  animation: spin .9s linear infinite;
+}
+#ir .taskDetail.running::after {
+  margin-left: 7px;
+  vertical-align: -2px;
+}
+@media (prefers-reduced-motion: reduce) {
+  #ir .actionsLine .link:has(.jobProgress)::after,
+  #ir .taskDetail.running::after {
+    animation: none;
+  }
+}
 #ir .actionsLine .link {
   min-width: 0;
   padding: 0 4px 0 0;
+}
+#ir .actionsLine > div {
+  display: flex;
+  flex-shrink: 0;
 }
 #ir .actionsLine .flat {
   padding: 0 7px;
@@ -718,7 +790,8 @@
   }
   #homeNav {
     order: 3;
-    justify-content: center;
+    overflow-x: auto;
+    justify-content: safe center;
     width: 100%;
     height: 42px;
   }
@@ -738,12 +811,6 @@
   .folderList {
     display: flex;
     gap: 6px;
-  }
-  .projectLabel {
-    display: none;
-  }
-  #ir .addProject {
-    margin: 0;
   }
   #ir .group {
     padding: 8px;
@@ -806,7 +873,7 @@
 #ir #projectBar {
   min-width: 0;
 }
-@media (width > 1040px) {
+@media (width > 1210px) {
   #ir #projectBar::before {
     content: "";
     flex: 0 0 1px;
@@ -900,8 +967,8 @@
     width: 27px;
     height: 27px;
     border-radius: 8px;
-    background: #ffce9d;
-    color: #432510;
+    background: #191919;
+    color: #c4c4c4;
     font-size: 11px;
     font-weight: 750;
   }
@@ -1011,17 +1078,6 @@
   overflow-wrap: anywhere;
   margin: 0;
 }
-#ir #moveNotice {
-  color: var(--peach);
-}
-#ir .noitems.firstGroup {
-  padding: 64px 14px;
-  max-width: 520px;
-  margin: 6vh auto;
-}
-#ir .firstGroup p {
-  line-height: 1.55;
-}
 #ir .queueSwitch {
   border-radius: 10px;
   background: #1a1b21;
@@ -1042,12 +1098,25 @@
   margin-top: 5px;
 }
 #ir .jobRow {
+  position: relative;
+  isolation: isolate;
   display: grid;
-  grid-template-columns: 125px minmax(0, 1fr) auto 30px;
+  grid-template-columns: 125px minmax(0, 1fr) auto max-content;
   gap: 12px;
   align-items: center;
   border-bottom: 1px solid #ffffff12;
   padding: 18px 4px;
+}
+#ir .jobTarget {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  z-index: 1;
+}
+#ir .jobActions button {
+  position: relative;
+  z-index: 2;
 }
 #ir .jobRow h3 {
   font-size: 15px;
@@ -1097,10 +1166,113 @@
 #ir .jobRow p.failed {
   color: #ff969e;
 }
+.jobActions,
+.logHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+#ir #modal:has(#jobLog) {
+  display: flex;
+  flex-direction: column;
+  width: min(840px, 94vw);
+  height: min(740px, 84dvh);
+  padding-bottom: 0;
+  overflow: hidden;
+}
+#jobLog {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  flex: 1;
+}
+.logHeader {
+  padding: 2px 0 16px;
+  border-bottom: 1px solid var(--line);
+  overflow-wrap: anywhere;
+}
+#ir .logHeader .fine {
+  margin: 5px 0 0;
+}
+#logScroll {
+  flex: 1;
+  overflow: auto;
+  overflow-anchor: none;
+  overscroll-behavior: contain;
+  padding: 5px 10px 12px 0;
+  outline-offset: -2px;
+}
+#logScroll #olderLog,
+#ir #logNotice {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  margin: 14px 0;
+  color: var(--dim);
+}
+.logEntry {
+  --mark: #868893;
+  display: grid;
+  grid-template-columns: 64px 8px minmax(0, 1fr);
+  align-items: start;
+  gap: 10px;
+  padding: 11px 0;
+  font-size: 13px;
+  line-height: 20px;
+  overflow-wrap: anywhere;
+  color: #e3e3eb;
+}
+.logEntry + .logEntry {
+  border-top: 1px solid #ffffff0d;
+}
+.logEntry time {
+  color: var(--dim);
+  font-size: 12px;
+}
+.logEntry::before {
+  content: "";
+  width: 7px;
+  height: 7px;
+  margin-top: 6px;
+  grid-column: 2;
+  grid-row: 1;
+  border-radius: 50%;
+  background: var(--mark);
+}
+.logEntry:is([data-kind="progress"], [data-kind="start"]) { --mark: #b1bbff }
+.logEntry:is([data-kind="success"], [data-kind="end"]) { --mark: #89ddb9 }
+.logEntry:is([data-kind="warning"], [data-kind$="_error"], [data-kind="source_retry"]) { --mark: #ecc47e }
+.logEntry[data-kind="error"] { --mark: #ff969e; color: var(--mark) }
+#ir .logEntry details {
+  border: none;
+  padding: 0;
+}
+.logEntry summary {
+  display: flex;
+  justify-content: space-between;
+  gap: 6px;
+  list-style: none;
+}
+.logEntry summary:hover {
+  color: var(--peach);
+}
+#ir .logEntry summary svg {
+  width: 14px;
+  height: 20px;
+  color: var(--dim);
+}
+.logEntry details[open] svg {
+  transform: rotate(90deg);
+}
+#ir .logEntry pre {
+  margin: 9px 0 0;
+}
 #ir .foot {
   flex-wrap: wrap;
 }
-@media (max-width: 1040px) {
+@media (max-width: 1210px) {
   #ir.atHome .brand b {
     display: none;
   }
@@ -1111,7 +1283,7 @@
     max-width: 170px;
   }
 }
-@media (max-width: 860px) {
+@media (max-width: 1000px) {
   #ir #homeNav button {
     padding: 0 6px;
     font-size: 13px;
@@ -1120,20 +1292,40 @@
   #ir #homeNav button svg {
     display: none;
   }
+}
+@media (max-width: 860px) {
   #ir .jobRow {
-    grid-template-columns: minmax(0, 1fr) auto 30px;
+    grid-template-columns: minmax(0, 1fr) auto;
     gap: 8px;
   }
   #ir .jobRow > div:first-of-type {
-    grid-column: 1/3;
+    grid-column: 1;
     grid-row: 2;
   }
-  #ir .jobRow > div:last-child {
-    grid-column: 3;
+  #ir .jobRow .jobActions {
+    grid-column: 2;
     grid-row: 2;
+    justify-content: end;
   }
   #ir .jobRow time {
-    grid-column: 2/4;
+    grid-column: 2;
+    text-align: right;
+  }
+}
+@media (max-width: 520px) {
+  #ir .jobRow > div:first-of-type,
+  #ir .jobRow .jobActions {
+    grid-column: 1 / -1;
+  }
+  #ir .jobRow .jobActions {
+    grid-row: 3;
+  }
+  .logEntry {
+    grid-template-columns: 54px 7px minmax(0, 1fr);
+    gap: 6px;
+  }
+  #ir .logEntry pre {
+    margin-left: -73px;
   }
 }
 @media (max-width: 730px) {
@@ -1156,23 +1348,88 @@
     display: none;
   }
 }
-#ir details.postDefaults {
-  padding: 10px 0;
-  margin: 6px 0 12px;
-  border-top: 1px solid var(--line);
+/* Posttypes */
+#ir .postTypesBody {
+  max-width: 1080px;
+}
+.postTypeList {
+  border-collapse: collapse;
+  table-layout: fixed;
+  width: 100%;
+  margin-top: 32px;
+}
+.postTypeList th,
+.postTypeList td {
   border-bottom: 1px solid var(--line);
+  padding: 14px 0;
+  text-align: left;
 }
-#ir .postDefaults summary {
-  cursor: pointer;
+.postTypeList thead th {
+  color: var(--dim);
   font-size: 13px;
-  font-weight: 550;
-  color: #cbccd5;
+  font-weight: 500;
+  padding: 0 0 12px 8px;
 }
-#ir .postDefaults[open] summary {
-  margin-bottom: 14px;
+.postTypeList thead th:first-child {
+  padding-left: 29px;
 }
-#ir #modal .postDefaults .field {
-  margin-bottom: 6px;
+.postTypeList th:nth-child(2),
+.postTypeList th:nth-child(3) {
+  width: 17%;
+}
+.postTypeList th:last-child {
+  width: 86px;
+}
+#ir .postTypeList .typeLabel {
+  gap: 12px;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--ink);
+  max-width: 100%;
+  text-align: left;
+}
+.typeLabel span:last-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+#ir .postTypeList .typeCount {
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+}
+#ir .typeCount svg {
+  width: 14px;
+  opacity: .5;
+}
+#ir .typeCount:hover {
+  color: var(--peach);
+}
+.typeTools {
+  display: flex;
+  gap: 6px;
+  justify-content: end;
+}
+#ir .typeTools .typeDelete:hover {
+  background: #e86b711f;
+  color: #ff969e;
+}
+.typeWarning {
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+.typeWarning p:last-child {
+  color: var(--dim);
+}
+@media (max-width: 600px) {
+  .postTypeList th:nth-child(2) { width: 52px }
+  .postTypeList th:nth-child(3) { width: 82px }
+  .postTypeList th:last-child { width: 64px }
+  .typeTools { gap: 0 }
+  #ir .postTypeList .typeLabel { font-size: 13px; gap: 6px }
+  .postTypeList thead th:first-child { padding-left: 22px }
+  #ir .typeCount svg { display: none }
+  #ir .postTypesBody .primary { font-size: 13px; padding: 0 9px }
+  #ir #homeNav { gap: 0 }
+  #ir #homeNav button { padding: 0 5px; font-size: 12px }
 }
 
 /* Prompt edits and render history */

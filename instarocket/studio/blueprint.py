@@ -9,9 +9,7 @@ from instarocket.rendering.formats import LAYOUTS, SOURCES
 from instarocket.rendering.video import FPS, validate_dimensions
 from instarocket.voice.synthesis import check_voice
 
-DIRECTIONS = {"role": 300, "visual": 4000, "onscreen": 4000, "narration": 4000}
-COPY = {"kicker": 80, "title": 43, "line": 80, "speech": 400}
-MOODS = ("calm", "bright", "pulse", "silent")
+SCENE_TEXT = ("role", "visual", "onscreen", "narration", "kicker", "title", "line", "speech")
 OPTIONS = {
     "source": SOURCES,
     "layout": LAYOUTS,
@@ -23,32 +21,39 @@ OPTIONS = {
 }
 
 
-def text(value, label, limit):
-    if not isinstance(value, str) or len(value.strip()) > limit:
-        raise ValueError(f"{label} mag maximaal {limit} tekens bevatten.")
+def text(value, label):
+    if not isinstance(value, str):
+        raise ValueError(f"{label} moet tekst zijn.")
     return value.strip()
 
 
+def music_settings(values):
+    enabled = values.get("background_music", False)
+    track = values.get("music_track", "")
+    if not isinstance(enabled, bool) or not isinstance(track, str):
+        raise ValueError("Controleer de instellingen voor achtergrondmuziek.")
+    return {
+        "background_music": enabled,
+        "music_track": track,
+        "music_prompt": text(values.get("music_prompt", ""), "De muziekomschrijving"),
+    }
+
+
 def scene_spec(values, number):
-    name = text(values.get("name", ""), "De scènenaam", 80)
-    if not name:
-        raise ValueError(f"Geef scène {number} een naam.")
+    name = text(values.get("name", ""), "De scènenaam") or f"Scène {number}"
     frames = values.get("frames")
-    if type(frames) is not int or frames < 9:
-        raise ValueError(f"{name} moet minstens 0,3 seconden duren.")
+    if type(frames) is not int or frames < 1:
+        raise ValueError(f"{name} moet minstens één frame duren.")
     result = {"name": name, "frames": frames}
     for key, choices in OPTIONS.items():
         value = values.get(key)
         if not isinstance(value, str) or value not in choices:
             raise ValueError(f"Controleer de instellingen van {name} ({key}).")
         result[key] = value
-    for key, limit in (DIRECTIONS | COPY).items():
-        value = text(values.get(key, ""), f"De invoer bij {name}", limit)
-        if key in ("title", "line", "kicker") and "\n" in value:
-            raise ValueError(f"Gebruik één regel tekst per veld bij {name}.")
-        result[key] = value
+    for key in SCENE_TEXT:
+        result[key] = text(values.get(key, ""), f"De invoer bij {name}")
     palette = values.get("palette", [])
-    if not isinstance(palette, list) or len(palette) > 3 or any(
+    if not isinstance(palette, list) or any(
         not isinstance(c, str) or not re.fullmatch(r"#[a-fA-F0-9]{6}", c) for c in palette
     ):
         raise ValueError(f"Controleer het kleurenpalet van {name}.")
@@ -75,7 +80,7 @@ def make_blueprint(cmd, previous=None, capture=None):
         if not sid or sid in used:
             sid = uuid.uuid4().hex
         used.add(sid)
-        if capture and type(index) is int and "palette" not in spec and scene["source"] != "graphic":
+        if capture and type(index) is int and "palette" not in spec and scene["source"] in ("web", "ai"):
             studio, draft, library = capture
             if not 0 <= index < len(draft["scenes"]):
                 raise ValueError("De gekozen scène ontbreekt in de montage.")
@@ -84,31 +89,23 @@ def make_blueprint(cmd, previous=None, capture=None):
                 path = studio.source(row["file"], library[row["file"]])
                 scene["palette"] = _palette(path, row, width, height)
         scenes.append({"id": sid, **scene})
-    mood = cmd.get("mood", "calm")
-    if mood not in MOODS:
-        raise ValueError("Kies een geldige muziekstijl.")
     return {
         "width": width, "height": height,
         "voice": check_voice(cmd.get("voice", "")),
-        "instructions": text(cmd.get("instructions", ""), "De stijlbeschrijving", 32000),
-        "publication": text(cmd.get("publication", ""), "De publicatie-instructies", 8000),
-        "mood": mood,
+        "instructions": text(cmd.get("instructions", ""), "De stijlbeschrijving"),
+        "publication": text(cmd.get("publication", ""), "De publicatie-instructies"),
+        "finishing": text(cmd.get("finishing", ""), "De nabewerking"),
+        **music_settings(cmd),
         "scenes": scenes,
     }
-
-
-def image_sources(blueprint):
-    return {s["source"] for s in blueprint["scenes"]} - {"graphic"}
 
 
 def materialize(blueprint):
     """Compute presentation and render settings from the same exact frame counts."""
     scenes = blueprint["scenes"]
     frames = sum(s["frames"] for s in scenes)
-    sources = image_sources(blueprint)
-    mode = "web" if sources else "graphic"
-    if "ai" in sources:
-        mode = "ai" if len(sources) == 1 else "hybrid"
+    sources = {s["source"] for s in scenes}
+    mode = next(iter(sources)) if len(sources) == 1 and "custom" not in sources else "auto"
     return {
         **blueprint,
         "duration": frames // FPS if frames % FPS == 0 else frames / FPS,
@@ -117,10 +114,16 @@ def materialize(blueprint):
 
 
 def scene_source(studio, row, photo):
-    original = studio.board["scenes"][row["uid"] - 1]
-    if photo and photo.get("added"):
-        return "ai" if photo.get("kind") == "ai" else "web"
-    return original["source"]
+    if row.get("source") == "custom":
+        return "custom"
+    if row["file"] is not None:
+        return "ai" if photo and photo.get("kind") == "ai" else "web"
+    if "source" not in row:
+        shots = studio.board["scenes"]
+        uid = row["uid"]
+        if 1 <= uid <= len(shots) and shots[uid - 1]["source"] == "custom":
+            return "custom"
+    return "graphic"
 
 
 def _palette(path, row, width, height):

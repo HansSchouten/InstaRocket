@@ -1,8 +1,10 @@
 """Append-only log of app I/O, plus derived summaries that survive a restart."""
 
 import json
+import os
 import time
 from contextlib import contextmanager
+from contextvars import ContextVar
 from datetime import UTC, datetime
 from decimal import Decimal
 from pathlib import Path
@@ -10,6 +12,8 @@ from pathlib import Path
 from instarocket.storage import load, save
 
 PRICING = Path(__file__).with_name("pricing.json")
+event_sink = ContextVar("event_sink", default=None)
+EVENT_PREFIX = "INSTAROCKET_EVENT "
 
 
 def now():
@@ -61,11 +65,17 @@ class Journal:
 
     def event(self, kind, **data):
         entry = dict(time=now(), step=self.step, event=kind, **data)
+        line = json.dumps(entry, ensure_ascii=False)
         with self.file.open("a", encoding="utf-8") as f:
-            f.write(json.dumps(entry, ensure_ascii=False) + "\n")
+            f.write(line + "\n")
+        if sink := event_sink.get():
+            sink(entry)
+        elif os.getenv("INSTAROCKET_WORKER"):
+            # The parent owns the queue database, even during a CLI render.
+            print(EVENT_PREFIX + line, flush=True)
 
     @contextmanager
-    def track(self, name, *, ai=False):
+    def track(self, name, *, ai=False, scenes=(), status=None):
         if self.step is not None:
             raise RuntimeError("Nested step")
         start = time.monotonic()
@@ -77,7 +87,8 @@ class Journal:
             "start": now(),
             "model": self.model if ai else None,
         }
-        self.event("start", name=name, model=record["model"])
+        self.event("start", name=name, model=record["model"],
+                   scenes=list(scenes) or None, status=status)
         print(f"[{self.step:02}] {name}", flush=True)
         try:
             yield

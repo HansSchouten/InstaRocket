@@ -48,6 +48,19 @@
   background: #040609ae;
   backdrop-filter: blur(6px);
 }
+#ir #voicePicker:has(#voiceSelection) {
+  --voice-top: max(3dvh, 50dvh - 340px);
+}
+#voiceSelection {
+  margin-top: 12px;
+  white-space: pre-line;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--peach);
+  overflow-y: auto;
+  max-height: 6em;
+  flex-shrink: 0;
+}
 .voiceBody {
   --side: 22px;
   display: flex;

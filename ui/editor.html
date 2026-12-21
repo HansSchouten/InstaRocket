@@ -30,6 +30,10 @@
       <button data-action="usage"><span data-icon="chart"></span>Verbruik</button>
     </nav>
     <div class="tools">
+      <div id="liveTools" hidden>
+        <span id="livePhase" class="taskDetail" role="status"></span>
+        <button data-action="jobLog" class="secondary"><span data-icon="log"></span>Logboek</button>
+      </div>
       <button
         data-action="revisePost"
         class="aiBtn"
@@ -40,7 +44,7 @@
       </button>
       <button data-action="capture" class="secondary"><span data-icon="layers"></span>Blueprint</button>
       <button data-action="render" id="render" class="primary">
-        <span data-icon="export"></span>Render Reel
+        <span data-icon="export"></span>Render video
       </button>
       <button
         id="editorPostMenu"
@@ -60,7 +64,8 @@
         <span data-icon="calendar"></span>Planner
       </button>
       <button data-action="posts" data-section="posts"><span data-icon="grid"></span>Posts</button>
-      <button data-action="types" data-section="types"><span data-icon="layers"></span>Blueprints</button>
+      <button data-action="postTypes" data-section="postTypes"><span data-icon="folder"></span>Posttypes</button>
+      <button data-action="blueprints" data-section="blueprints"><span data-icon="layers"></span>Blueprints</button>
       <button data-action="jobs" data-section="jobs">
         <span data-icon="history"></span>Wachtrij<small id="jobCount" hidden></small>
       </button>
@@ -73,6 +78,8 @@
       <aside class="left">
         <div class="heading">
           <h2>Scènes <span id="count"></span></h2>
+          <div class="filler"></div>
+          <button class="flat" data-action="addScene" aria-label="Scène toevoegen" title="Scène toevoegen"><span data-icon="plus"></span></button>
           <button
             class="flat"
             data-action="restore"
@@ -117,6 +124,9 @@
           <h2><span data-icon="timeline"></span>Tijdlijn</h2>
           <span id="length"></span>
           <div class="filler"></div>
+          <button class="flat" data-action="finishing" title="Vrije AI-regie"><span data-icon="ai"></span>AI-regie</button>
+          <button class="flat" data-action="music" id="musicButton"></button>
+          <i></i>
           <button data-action="undo" class="flat" aria-label="Ongedaan maken" title="Ongedaan maken">
             <span data-icon="undo"></span>
           </button>

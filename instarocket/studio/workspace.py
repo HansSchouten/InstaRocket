@@ -3,29 +3,21 @@
 import json
 import math
 import uuid
-from contextlib import contextmanager
+from contextlib import ExitStack
 from datetime import UTC, datetime
 from functools import cached_property
 
 from instarocket.projects import name_project, project, projects
 from instarocket.rendering.video import FPS, validate_dimensions
 from instarocket.storage import digest, load, stamp
-from instarocket.voice.catalog import DEFAULT_PIPER
 from instarocket.voice.synthesis import check_voice
 
 from . import planner, trash
-from .blueprint import make_blueprint, materialize, scene_source
+from .blueprint import make_blueprint, materialize, music_settings, scene_source, text
 from .editor import BASE_FILES, Studio, contact_image
 
 DEFAULT_MODEL = "gpt-6.3-astra"
 STATUSES = ("concept", "ingepland", "geplaatst")
-GROUP_DEFAULTS = {
-    "width": 1080,
-    "height": 1920,
-    "duration": 30,
-    "mode": "hybrid",
-    "voice": DEFAULT_PIPER,
-}
 
 
 def encode(value):
@@ -40,43 +32,40 @@ def weekdays(values):
     return sorted(set(values))
 
 
-def label(value, limit=80):
+def label(value):
     text = " ".join(value.split()) if isinstance(value, str) else ""
-    if not text or len(text) > limit:
-        raise ValueError(f"Vul een naam van maximaal {limit} tekens in.")
+    if not text:
+        raise ValueError("Vul een naam in.")
     return text
 
 
 def settings(data):
     width, height = validate_dimensions(data.get("width", 1080), data.get("height", 1920))
     duration = data["duration"]
-    if type(duration) not in (int, float) or not math.isfinite(duration) or duration < 9 / FPS:
-        raise ValueError("Kies een duur van minstens 0,3 seconden.")
+    if type(duration) not in (int, float) or not math.isfinite(duration) or round(duration * FPS) < 1:
+        raise ValueError("Kies een duur van minstens één frame.")
     duration = round(duration * FPS) / FPS
     return {
         "duration": duration,
         "width": width,
         "height": height,
         "voice": check_voice(data.get("voice", "")),
+        **music_settings(data),
+        "finishing": text(data.get("finishing", ""), "AI-regie"),
     }
 
 
-def post_settings(data, *, free=False):
+def post_settings(data):
     mode = data["mode"]
-    if mode not in ("web", "hybrid", "ai", "graphic"):
+    if mode not in ("auto", "web", "hybrid", "ai", "graphic"):
         raise ValueError("Onbekende beeldbron.")
-    if free and mode == "graphic":
-        mode = GROUP_DEFAULTS["mode"]
     return settings(data) | {"mode": mode}
 
 
 def draft_info(draft, studio, library):
     return [
         {
-            "uid": s["uid"],
-            "title": s["title"],
-            "frames": s["frames"],
-            "motion": s["motion"],
+            **s,
             "source": scene_source(studio, s, library.get(s["file"])),
         }
         for s in draft["scenes"]
@@ -86,16 +75,10 @@ def draft_info(draft, studio, library):
 def register_cli(owner, key, settings_dict):
     """CLI and Studio register their posts in the same catalogue."""
     with owner.write() as db:
-        group = db.execute("SELECT id FROM post_types WHERE name='CLI'").fetchone()
-        folder = group["id"] if group else uuid.uuid4().hex
-        if not group:
-            db.execute("INSERT INTO post_types VALUES (?, 'CLI', '[]', '', ?)",
-                       (folder, encode(GROUP_DEFAULTS)))
-        settings_dict["folder"] = folder
         prompt = settings_dict["prompt"]
-        db.execute("""INSERT INTO posts (id,folder,title,prompt,settings,created)
-                      VALUES (?,?,?,?,?,?)""",
-                   (key, folder, prompt.strip().splitlines()[0][:120], prompt,
+        db.execute("""INSERT INTO posts (id,title,prompt,settings,created)
+                      VALUES (?,?,?,?,?)""",
+                   (key, prompt.strip().splitlines()[0][:120], prompt,
                     encode(post_settings(settings_dict)), stamp()))
 
 
@@ -103,8 +86,6 @@ def refresh_post(owner, key):
     """Update the index for this post only, after generation, rendering or a version change."""
     root = owner.post_path(key)
     stage, summary = "idea", {}
-    if (root / "storyboard.json").is_file() and (root / "project.json").is_file():
-        stage = "plan"
     if all((root / filename).is_file() for filename in BASE_FILES):
         stage = "ready"
         studio = Studio(owner, key)
@@ -114,32 +95,20 @@ def refresh_post(owner, key):
         chosen = studio.draft_for(version)
         summary = dict(
             version=version, versions=versions, final=final,
+            width=chosen["width"], height=chosen["height"],
             duration=sum(s["frames"] for s in chosen["scenes"]) / FPS,
-            count=len(chosen["scenes"]), voice=chosen.get("voice", ""),
+            count=len(chosen["scenes"]), voice=chosen.get("voice", ""), **music_settings(chosen),
         )
+    elif (root / "storyboard.json").is_file() and (root / "project.json").is_file():
+        stage = "plan"
+        project_data = load(root / "project.json")
+        summary.update(count=len(load(root / "storyboard.json")["scenes"]),
+                       width=project_data["width"], height=project_data["height"],
+                       duration=project_data["duration"], voice=project_data.get("voice", ""),
+                       **music_settings(project_data))
     with owner.write() as db:
         db.execute("UPDATE posts SET stage=?,summary=? WHERE id=? AND deleted_at IS NULL",
                    (stage, encode(summary), key))
-
-
-@contextmanager
-def _relocate():
-    """Compensate for a failed database commit when renaming media directories."""
-    moved = []
-
-    def move(source, target):
-        if target.exists():
-            raise ValueError(f"Deze postmap bestaat al: {target.name}")
-        if source.is_dir():
-            source.rename(target)
-            moved.append((source, target))
-
-    try:
-        yield move
-    except Exception:
-        for source, target in reversed(moved):
-            target.rename(source)
-        raise
 
 
 class Workspace:
@@ -152,24 +121,29 @@ class Workspace:
         self.id = self.owner.id
 
     @cached_property
-    def groups(self):
+    def post_types(self):
         with self.owner.connect() as db:
-            return {
-                r["id"]: dict(r, project_id=self.id, days=json.loads(r["days"]),
-                              defaults=json.loads(r["defaults"]))
-                for r in db.execute("SELECT * FROM post_types ORDER BY rowid")
+            items = {
+                r["id"]: dict(r, days=[])
+                for r in db.execute("SELECT id,name FROM post_types ORDER BY rowid")
             }
+            for key, day in db.execute("SELECT post_type_id,weekday FROM weekly_schedule ORDER BY weekday"):
+                if key in items:
+                    items[key]["days"].append(day)
+        return items
 
     @cached_property
-    def types(self):
+    def blueprints(self):
         with self.owner.connect() as db:
             return {
-                r["id"]: dict(json.loads(r["design"]), id=r["id"], folder=r["folder"], name=r["name"])
+                r["id"]: dict(json.loads(r["design"]), id=r["id"], post_type_id=r["post_type_id"], name=r["name"])
                 for r in db.execute("SELECT * FROM blueprints ORDER BY rowid DESC")
             }
 
-    def folder(self, key):
-        if not isinstance(key, str) or key not in self.groups:
+    def post_type(self, key, *, optional=False):
+        if optional and key in (None, ""):
+            return None
+        if not isinstance(key, str) or key not in self.post_types:
             raise ValueError("Kies een posttype binnen dit project.")
         return key
 
@@ -180,16 +154,18 @@ class Workspace:
         if not row or bool(row["deleted_at"]) != trashed:
             raise ValueError("De post is niet beschikbaar binnen dit project.")
         return dict(row, **json.loads(row["settings"]), when=row["scheduled"],
-                    blueprint=json.loads(row["blueprint"]) if row["blueprint"] else None)
+                    blueprint=json.loads(row["blueprint_snapshot"]) if row["blueprint_snapshot"] else None)
 
     def details(self, key):
         post = self.post(key)
         history = {}
         if post["stage"] == "ready":
             studio = Studio(self.owner, key)
+            history["original"] = {"voice": studio.project.get("voice", "")}
             for v in studio.versions():
                 ready = load(studio.version(v) / "ready.json")
                 history[v] = {k: ready.get(k, "") for k in ("prompt", "base_version")}
+                history[v]["voice"] = ready.get("voice", "")
         return {"id": key, "prompt": post["prompt"], "history": history}
 
     def covers(self, keys):
@@ -217,16 +193,24 @@ class Workspace:
         if not trashed and trash.expired(post["deleted_at"]):
             raise ValueError("De hersteltermijn van zeven dagen is verstreken.")
         transaction = jobs.removing_post(key, self.id) if trashed else self.owner.write()
-        with _relocate() as move, transaction as db:
-            at = datetime.now(UTC).isoformat(timespec="microseconds") if trashed else None
-            changed = db.execute("UPDATE posts SET deleted_at=? WHERE id=? AND deleted_at IS ?",
-                                 (at, key, post["deleted_at"]))
-            if not changed.rowcount:
-                raise ValueError("De post is intussen gewijzigd.")
-            if trashed:
-                db.execute("UPDATE project SET revision=revision+1")
-            move(self.owner.post_path(key, trashed=not trashed),
-                 self.owner.post_path(key, trashed=trashed))
+        with ExitStack() as rollback:
+            with transaction as db:
+                at = datetime.now(UTC).isoformat(timespec="microseconds") if trashed else None
+                changed = db.execute("UPDATE posts SET deleted_at=? WHERE id=? AND deleted_at IS ?",
+                                     (at, key, post["deleted_at"]))
+                if not changed.rowcount:
+                    raise ValueError("De post is intussen gewijzigd.")
+                if trashed:
+                    db.execute("UPDATE project SET revision=revision+1")
+                source = self.owner.post_path(key, trashed=not trashed)
+                target = self.owner.post_path(key, trashed=trashed)
+                if target.exists():
+                    raise ValueError(f"Deze postmap bestaat al: {target.name}")
+                # Ideas may have no files yet. Undo a rename if SQLite fails to commit.
+                if source.exists():
+                    source.rename(target)
+                    rollback.callback(target.rename, source)
+            rollback.pop_all()
         return {"post": key}
 
     def project_name(self, cmd):
@@ -235,72 +219,53 @@ class Workspace:
             raise ValueError("Wissel eerst naar het project dat je wilt hernoemen.")
         return {"project_id": name_project(label(cmd["name"]), key)}
 
-    def group_name(self, cmd):
-        destination = project(cmd.get("destination") or self.id)
-        key = self.folder(cmd["folder"]) if cmd.get("folder") else uuid.uuid4().hex
-        previous = self.groups.get(key, {})
+    def save_post_type(self, cmd):
+        key = self.post_type(cmd.get("post_type_id"), optional=True)
         name = label(cmd["name"])
-        default = cmd.get("default_type", previous.get("default_type", ""))
-        if not isinstance(default, str) or (default and self.types.get(default, {}).get("folder") != key):
-            raise ValueError("Kies een blueprint van dit posttype.")
-        days = weekdays(cmd.get("days", previous.get("days", [])))
-        defaults = cmd.get("defaults", {})
-        if not isinstance(defaults, dict) or not defaults.keys() <= GROUP_DEFAULTS.keys():
-            raise ValueError("Ongeldige voorkeuren voor dit posttype.")
-        preferences = post_settings(previous.get("defaults", GROUP_DEFAULTS) | defaults, free=True)
-        with _relocate() as move, self.owner.write() as db:
-            target = "main"
-            if destination != self.owner:
-                db.execute("ATTACH DATABASE ? AS dest", (str(destination.database),))
-                target = "dest"
-            if db.execute(f"SELECT 1 FROM {target}.post_types WHERE name=? AND id!=?", (name, key)).fetchone():
-                raise ValueError("Dit posttype bestaat al in het doelproject.")
-            db.execute(f"""INSERT INTO {target}.post_types VALUES (?,?,?,?,?)
-                ON CONFLICT(id) DO UPDATE SET name=excluded.name, days=excluded.days,
-                default_type=excluded.default_type, defaults=excluded.defaults""",
-                (key, name, encode(days), default, encode(preferences)))
-            if target == "dest" and previous:
-                self._transfer(db, key, destination, move)
-        return {"project_id": destination.id, "folder": key}
+        with self.owner.write() as db:
+            if db.execute("SELECT 1 FROM post_types WHERE name=? AND id IS NOT ?", (name, key)).fetchone():
+                raise ValueError("Dit posttype bestaat al in dit project.")
+            if key:
+                if not db.execute("UPDATE post_types SET name=? WHERE id=?", (name, key)).rowcount:
+                    raise ValueError("Dit posttype bestaat niet meer.")
+            else:
+                key = uuid.uuid4().hex
+                db.execute("INSERT INTO post_types(id,name) VALUES (?,?)", (key, name))
+        return {"post_type_id": key}
 
-    def _transfer(self, db, folder, destination, move):
-        """An explicit move transfers both the records and their media."""
-        for row in db.execute("SELECT id,deleted_at FROM posts WHERE folder=?", (folder,)):
-            key, deleted = row["id"], bool(row["deleted_at"])
-            move(self.owner.post_path(key, trashed=deleted), destination.post_path(key, trashed=deleted))
-        for table, condition in (
-            ("blueprints", "folder=?"),
-            ("jobs", "project IN (SELECT id FROM main.posts WHERE folder=?)"),
-            ("posts", "folder=?"),
-        ):
-            db.execute(f"INSERT INTO dest.{table} SELECT * FROM main.{table} WHERE {condition}", (folder,))
-            db.execute(f"DELETE FROM main.{table} WHERE {condition}", (folder,))
-        db.execute("DELETE FROM main.post_types WHERE id=?", (folder,))
-        db.execute("UPDATE dest.project SET revision=revision+1")
-        for day, raw in db.execute("SELECT day,entry FROM main.calendar").fetchall():
-            entry = json.loads(raw)
-            if folder in entry["folders"]:
-                entry["folders"].remove(folder)
-                db.execute("UPDATE main.calendar SET entry=? WHERE day=?", (encode(entry), day))
+    def delete_post_type(self, cmd):
+        key = self.post_type(cmd.get("post_type_id"))
+        with self.owner.write() as db:
+            row = db.execute("""SELECT name,
+                (SELECT COUNT(*) FROM posts WHERE post_type_id=t.id AND deleted_at IS NULL) AS posts,
+                (SELECT COUNT(*) FROM posts WHERE post_type_id=t.id AND deleted_at IS NOT NULL) AS trash,
+                (SELECT COUNT(*) FROM blueprints WHERE post_type_id=t.id) AS blueprints
+                FROM post_types t WHERE id=?""", (key,)).fetchone()
+            if not row or dict(row) != cmd.get("confirmation"):
+                raise ValueError("Het posttype is intussen gewijzigd. Open de bevestiging opnieuw.")
+            # Keep all content. SQLite clears the links and removes the weekly schedule.
+            db.execute("DELETE FROM post_types WHERE id=?", (key,))
+            for day, raw in db.execute("SELECT day,entry FROM calendar").fetchall():
+                entry = json.loads(raw)
+                if key in entry["post_type_ids"]:
+                    entry["post_type_ids"].remove(key)
+                    db.execute("UPDATE calendar SET entry=? WHERE day=?", (encode(entry), day))
+        return {"deleted_post_type_id": key}
 
     def weekday(self, cmd):
         day = weekdays([cmd.get("day")])[0]
-        folders = cmd.get("folders")
-        if not isinstance(folders, list):
+        keys = cmd.get("post_type_ids")
+        if not isinstance(keys, list):
             raise ValueError("Kies de posttypes voor deze dag.")
-        selected = {self.folder(key) for key in folders}
+        selected = {self.post_type(key) for key in keys}
         with self.owner.write() as db:
-            for key, group in self.groups.items():
-                days = set(group["days"])
-                if key in selected:
-                    days.add(day)
-                else:
-                    days.discard(day)
-                db.execute("UPDATE post_types SET days=? WHERE id=?", (encode(sorted(days)), key))
+            db.execute("DELETE FROM weekly_schedule WHERE weekday=?", (day,))
+            db.executemany("INSERT INTO weekly_schedule(post_type_id,weekday) VALUES (?,?)",
+                           [(key, day) for key in selected])
         return {"day": day}
 
     def calendar_exception(self, cmd):
-        day, entry = planner.parse_exception(cmd, self.folder)
+        day, entry = planner.parse_exception(cmd, self.post_type)
         with self.owner.write() as db:
             if entry is None:
                 db.execute("DELETE FROM calendar WHERE day=?", (day,))
@@ -319,48 +284,49 @@ class Workspace:
                 when = datetime.strptime(when, "%Y-%m-%dT%H:%M").isoformat(timespec="minutes")
             except (TypeError, ValueError) as exc:
                 raise ValueError("Kies een geldige datum en tijd.") from exc
-        folder = self.folder(cmd.get("folder"))
+        post_type_id = self.post_type(cmd.get("post_type_id"), optional=True)
         with self.owner.write() as db:
-            db.execute("""UPDATE posts SET status=?, scheduled=?, planned_date=?, folder=?, title=?
+            db.execute("""UPDATE posts SET status=?, scheduled=?, planned_date=?, post_type_id=?, title=?
                           WHERE id=? AND deleted_at IS NULL""",
-                       (status, when, planner.concept_date(cmd, post, status), folder,
-                        label(cmd["title"], 120), post["id"]))
-        return {"post": post["id"], "folder": folder}
+                       (status, when, planner.concept_date(cmd, post, status), post_type_id,
+                        label(cmd["title"]), post["id"]))
+        return {"post": post["id"], "post_type_id": post_type_id}
 
     def idea(self, cmd):
-        folder = self.folder(cmd.get("folder"))
+        post_type_id = self.post_type(cmd.get("post_type_id"), optional=True)
         key = cmd.get("post") or "reel-" + stamp()
         current = self.post(key) if cmd.get("post") else {"status": "concept"}
         if current.get("stage", "idea") != "idea":
             raise ValueError("Deze post heeft al een storyboard. Maak een variant.")
         prompt = cmd["prompt"].strip() if isinstance(cmd.get("prompt"), str) else ""
-        if not prompt or len(prompt) > 32000:
-            raise ValueError("Geef een onderwerp van 1 tot 32.000 tekens op.")
-        title = label(cmd.get("title", "").strip() or prompt.splitlines()[0][:80], 120)
-        type_id = cmd.get("type_id") or ""
+        if not prompt:
+            raise ValueError("Geef een onderwerp op.")
+        title = label(cmd.get("title", "").strip() or prompt.splitlines()[0][:80])
+        blueprint_id = cmd.get("blueprint_id") or None
         bp = None
-        if type_id:
-            previous = current.get("blueprint") or {}
-            bp = previous if type_id == previous.get("id") else self.types.get(type_id)
-            if not bp or bp["folder"] != folder:
-                raise ValueError("Kies een blueprint van dit posttype.")
-        spec = (post_settings(materialize(bp)) if bp else
-                post_settings(self.groups[folder]["defaults"] | cmd, free=True))
+        if cmd.get("keep_snapshot") and current.get("blueprint"):
+            blueprint_id = current["blueprint_id"]
+            bp = current["blueprint"]
+        elif blueprint_id:
+            template = self.blueprints.get(blueprint_id)
+            if not template:
+                raise ValueError("De gekozen blueprint bestaat niet meer.")
+            bp = {k: v for k, v in template.items() if k not in ("id", "post_type_id")}
+        spec = post_settings(materialize(bp)) if bp else post_settings(cmd)
         date = planner.concept_date(cmd, current, current["status"])
         with self.owner.write() as db:
-            fields = (folder, title, prompt, date, type_id, (bp or {}).get("name", ""),
-                      encode(spec), encode(bp) if bp else None, key)
+            fields = (post_type_id, title, prompt, date, blueprint_id, encode(spec), encode(bp) if bp else None, key)
             if cmd.get("post"):
-                result = db.execute("""UPDATE posts SET folder=?,title=?,prompt=?,planned_date=?,
-                    type_id=?,type_name=?,settings=?,blueprint=? WHERE id=?
+                result = db.execute("""UPDATE posts SET post_type_id=?,title=?,prompt=?,planned_date=?,
+                    blueprint_id=?,settings=?,blueprint_snapshot=? WHERE id=?
                     AND stage='idea' AND deleted_at IS NULL""", fields)
                 if not result.rowcount:
                     raise ValueError("De post is intussen gewijzigd.")
             else:
-                db.execute("""INSERT INTO posts (folder,title,prompt,planned_date,type_id,
-                    type_name,settings,blueprint,id,created) VALUES (?,?,?,?,?,?,?,?,?,?)""",
+                db.execute("""INSERT INTO posts (post_type_id,title,prompt,planned_date,blueprint_id,
+                    settings,blueprint_snapshot,id,created) VALUES (?,?,?,?,?,?,?,?,?)""",
                     (*fields, stamp()))
-        return {"post": key, "folder": folder}
+        return {"post": key, "post_type_id": post_type_id}
 
     def plan_input(self, key):
         post = self.post(key)
@@ -368,25 +334,25 @@ class Workspace:
             raise ValueError("Open het bestaande storyboard om verder te gaan.")
         return {
             **settings(post), "prompt": post["prompt"], "mode": post["mode"],
-            "model": DEFAULT_MODEL, "max_extra_ai": 2, "music": None,
-            "blueprint": post["blueprint"], "folder": post["folder"],
+            "model": DEFAULT_MODEL, "music": None,
+            "blueprint": post["blueprint"],
         }
 
     def blueprint(self, cmd):
-        folder = self.folder(cmd.get("folder"))
+        post_type_id = self.post_type(cmd.get("post_type_id"), optional=True)
         name = label(cmd["name"])
-        key = cmd.get("type_id") or uuid.uuid4().hex
+        key = cmd.get("blueprint_id") or uuid.uuid4().hex
         if any(
-            v["folder"] == folder and v["name"].casefold() == name.casefold() and k != key
-            for k, v in self.types.items()
+            v["post_type_id"] == post_type_id and v["name"].casefold() == name.casefold() and k != key
+            for k, v in self.blueprints.items()
         ):
             raise ValueError("Deze blueprint bestaat al in dit posttype.")
-        previous = self.types.get(key)
+        previous = self.blueprints.get(key)
         capture = None
-        if cmd.get("type_id"):
-            if not previous or previous["folder"] != folder:
-                raise ValueError("Blueprint niet gevonden in dit posttype.")
-            if digest(previous) != cmd.get("revision_type"):
+        if cmd.get("blueprint_id"):
+            if not previous:
+                raise ValueError("Blueprint niet gevonden in dit project.")
+            if digest(previous) != cmd.get("blueprint_revision"):
                 raise ValueError("Deze blueprint is intussen gewijzigd. Vernieuw het overzicht.")
         elif cmd.get("post"):
             studio = Studio(self.owner, self.post(cmd["post"])["id"])
@@ -396,19 +362,19 @@ class Workspace:
             capture = studio, draft, studio.library()
         bp = make_blueprint(cmd, previous, capture)
         with self.owner.write() as db:
-            db.execute("""INSERT INTO blueprints(id,folder,name,design) VALUES (?,?,?,?)
-                          ON CONFLICT(id) DO UPDATE SET name=excluded.name, design=excluded.design""",
-                       (key, folder, name, encode(bp)))
-            if not any(t["folder"] == folder for t in self.types.values()):
-                db.execute("UPDATE post_types SET default_type=? WHERE id=?", (key, folder))
-        return {"folder": folder, "type_id": key}
+            db.execute("""INSERT INTO blueprints(id,post_type_id,name,design) VALUES (?,?,?,?)
+                          ON CONFLICT(id) DO UPDATE SET post_type_id=excluded.post_type_id,
+                          name=excluded.name, design=excluded.design""",
+                       (key, post_type_id, name, encode(bp)))
+        return {"post_type_id": post_type_id, "blueprint_id": key}
 
     def overview(self):
         # The planner needs compact metadata across dates. Large documents, prompts,
         # render histories and media are fetched separately for selected records.
         with self.owner.connect() as db:
-            rows = db.execute("""SELECT id,folder,title,status,scheduled AS "when",planned_date,
-                created,stage,type_id,type_name,settings,summary FROM posts
+            rows = db.execute("""SELECT id,post_type_id,title,status,scheduled AS "when",planned_date,
+                created,stage,blueprint_id,json_extract(blueprint_snapshot,'$.name') AS blueprint_name,
+                settings,summary FROM posts
                 WHERE deleted_at IS NULL ORDER BY created DESC""")
             posts = []
             for row in rows:
@@ -418,13 +384,13 @@ class Workspace:
                 posts.append(post)
             deleted = [
                 dict(r, expires_at=trash.expires_at(r["deleted_at"]))
-                for r in db.execute("""SELECT id,title,folder,status,deleted_at FROM posts
+                for r in db.execute("""SELECT id,title,post_type_id,status,deleted_at FROM posts
                                        WHERE deleted_at IS NOT NULL ORDER BY deleted_at DESC""")
             ]
             calendar = {day: json.loads(entry) for day, entry in db.execute("SELECT day,entry FROM calendar")}
         return {
             "projects": self.projects, "project_id": self.id,
-            "calendar_exceptions": calendar, "groups": list(self.groups.values()),
+            "calendar_exceptions": calendar, "post_types": list(self.post_types.values()),
             "posts": posts, "trash": deleted,
-            "types": [dict(materialize(bp), revision_type=digest(bp)) for bp in self.types.values()],
+            "blueprints": [dict(materialize(bp), blueprint_revision=digest(bp)) for bp in self.blueprints.values()],
         }

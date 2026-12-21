@@ -8,7 +8,11 @@ from contextlib import closing, contextmanager
 
 from instarocket.projects import project, projects
 
-_FIELDS = "id, action, project, title, state, message, error, created, started, finished"
+from . import job_log
+
+_FIELDS = """id, action, project, title, state, message, error, created, started, finished,
+             CASE WHEN action='revoice' THEN json_extract(command,'$.voice') END AS voice,
+             CASE WHEN action='revoice' THEN json_extract(result,'$.version') END AS result_version"""
 _ACTIVE = "state IN ('pending', 'running')"
 
 
@@ -26,6 +30,14 @@ def ensure_jobs(db):
     db.execute("CREATE INDEX IF NOT EXISTS jobs_by_state ON jobs(state)")
     db.execute("CREATE INDEX IF NOT EXISTS jobs_by_post ON jobs(project, state)")
     db.execute("CREATE INDEX IF NOT EXISTS jobs_by_time ON jobs(created DESC, id DESC)")
+    db.execute("""
+        CREATE TRIGGER IF NOT EXISTS post_renamed AFTER UPDATE OF title ON posts
+        WHEN NEW.title <> OLD.title
+        BEGIN
+            UPDATE jobs SET title=NEW.title WHERE project=NEW.id;
+        END
+    """)
+    job_log.initialize(db)
 
 
 def _scope(project_id):
@@ -63,6 +75,9 @@ class Jobs:
                     data["result"] = json.loads(result)
                 return data
         return {}
+
+    def log(self, owner_id, job_id, after, before):
+        return job_log.read(project(owner_id), job_id, after, before)
 
     def items(self, project_id=None, limit=None):
         """Return lightweight rows. A history limit never hides active work."""
@@ -108,20 +123,28 @@ class Jobs:
             yield db
 
     def launch(self, cmd):
-        owner = project(cmd["project_id"])
-        job_id = cmd["id"]
-        if not isinstance(job_id, str) or not job_id:
-            raise ValueError("Geef de opdracht een unieke id.")
-        command = json.dumps(cmd, ensure_ascii=False, allow_nan=False)
-        with owner.connect() as db:
-            db.execute(
+        self.launch_many([cmd])
+
+    def launch_many(self, commands):
+        """Insert a whole selection in order, before the project worker can claim it."""
+        owner = project(commands[0]["project_id"])
+        rows = []
+        for cmd in commands:
+            job_id = cmd["id"]
+            if not isinstance(job_id, str) or not job_id or cmd["project_id"] != owner.id:
+                raise ValueError("Controleer het project en de opdracht-id.")
+            command = json.dumps(cmd, ensure_ascii=False, allow_nan=False)
+            rows.append((job_id, cmd["action"], cmd.get("project"), cmd.get("title") or "",
+                         time.time(), command))
+        with owner.connect() as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            db.executemany(
                 """
                 INSERT INTO jobs(id, action, project, title, state, message, created, command)
                 VALUES (?, ?, ?, ?, 'pending', 'In de wachtrij', ?, ?)
                 ON CONFLICT(id) DO NOTHING
                 """,
-                (job_id, cmd["action"], cmd.get("project"), cmd.get("title") or "",
-                 time.time(), command),
+                rows,
             )
         self._wake(owner)
 
@@ -164,7 +187,8 @@ class Jobs:
         if completed is None:
             db.execute(
                 """
-                UPDATE jobs SET state='failed', message='Onderbroken', finished=?, command='{}',
+                UPDATE jobs SET state='failed', message='Onderbroken', finished=?,
+                    command=CASE WHEN action='revoice' THEN command ELSE '{}' END,
                     error='Studio is gestopt tijdens deze taak. Controleer het resultaat en hervat zo nodig handmatig.'
                 WHERE state='running'
                 """,
@@ -172,7 +196,8 @@ class Jobs:
             )
         else:
             db.execute(
-                "UPDATE jobs SET state=?, message=?, error=?, result=?, finished=?, command='{}' WHERE id=?",
+                """UPDATE jobs SET state=?, message=?, error=?, result=?, finished=?,
+                   command=CASE WHEN action='revoice' THEN command ELSE '{}' END WHERE id=?""",
                 completed,
             )
         # The state index orders equal keys by insertion rowid, independent of clock changes.
@@ -184,15 +209,9 @@ class Jobs:
         ).fetchone()
 
     def _execute(self, owner, job_id, command):
-        def progress(message):
-            with owner.connect() as db:
-                db.execute(
-                    "UPDATE jobs SET message=? WHERE id=? AND state='running'",
-                    (str(message)[:600], job_id),
-                )
-
         try:
-            result = self.runner(json.loads(command) | {"project_id": owner.id}, progress)
+            with job_log.capture(owner, job_id) as progress:
+                result = self.runner(json.loads(command) | {"project_id": owner.id}, progress)
             encoded = json.dumps(result, ensure_ascii=False, allow_nan=False)
             return "succeeded", "Voltooid", "", encoded, time.time(), job_id
         except Exception as exc:  # noqa: BLE001 - a failed task must not block later jobs

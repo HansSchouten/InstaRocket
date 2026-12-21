@@ -3,158 +3,50 @@
 import json
 import math
 
-import requests
 from PIL import Image, ImageDraw, ImageFont, ImageOps
 
 from instarocket.rendering.video import H, W
 from instarocket.storage import load, save
 
-from .providers import allowed, commons, download, openverse, rank, wordpress
+from .media_search.photos import search
+from .music import credit
 
 
 def graphic_edit():
     return {"choice": None, "focus_x": 50, "focus_y": 50}
 
 
-def find(log, shot, used):
-    assets = log.root / "assets"
-    project = load(log.root / "project.json")
-    frame = project.get("width", W), project.get("height", H)
-    path = assets / f"{shot['id']:02}-choices.json"
-    photos = []
-    seen = set()
-    reusable = {}
-    tried = set()
-    for provider, query in [
-        (commons, shot["query"]),
-        (wordpress, shot["alternate"]),
-        (commons, shot["alternate"]),
-        (openverse, shot["alternate"]),
-        (openverse, shot["query"]),
-    ]:
-        if (provider, query) in tried:
-            continue
-        tried.add((provider, query))
-        log.event("photo_search", provider=provider.__name__, query=query)
-        try:
-            results = list(provider(query))
-        except (requests.RequestException, ValueError, KeyError) as exc:
-            log.event("source_error", message=str(exc))
-            continue
-        log.event("photo_results", count=len(results), candidates=results)
-        for p in sorted(results, key=lambda x: rank(x, shot["query"], frame), reverse=True):
-            if (
-                not allowed(p["url"])
-                or not p["author"]
-                or not p["page"]
-                or not p["title"]
-                or p["url"] in seen
-            ):
-                continue
-            seen.add(p["url"])
-            if p["url"] in used:
-                # Prefer variety without discarding the only relevant result for this shot.
-                reusable[p["url"]] = used[p["url"]]
-                continue
-            p["file"] = f"{shot['id']:02}-{len(photos) + 1}.jpg"
-            try:
-                download(p, assets / p["file"])
-            except (
-                requests.RequestException,
-                ValueError,
-                OSError,
-                Image.DecompressionBombError,
-            ) as exc:
-                log.event("download_error", url=p["url"], message=str(exc))
-                if "429" in str(exc):
-                    break
-                continue
-            photos.append(p)
-            log.event("download", **p)
-            if len(photos) >= 4:
-                break
-        if len(photos) >= 2 or (photos and provider == wordpress):
-            break
-    if not photos:
-        photos = [p.copy() for p in list(reusable.values())[:4]]
-        if not photos:
-            return []
-    save(path, photos)
-    return photos
-
-
 def collect(log, board):
     from .codex import image
 
-    project = load(log.root / "project.json")
-    rows = [[] for _ in board["scenes"]]
-    extra = project.get("max_extra_ai", 2) if project["mode"] == "hybrid" else 0
-    extra -= sum(
-        (log.root / "assets" / f"{s['id']:02}.png").is_file()
-        for s in board["scenes"] if s["source"] == "web"
-    )
-    used = {}
-    searches = {}
-    for index, s in enumerate(board["scenes"]):
-        if s["source"] == "graphic":
-            continue
-        target = log.root / "assets" / f"{s['id']:02}.png"
-        cached = target.with_name(f"{s['id']:02}-choices.json")
-        choices = []
-        if s["source"] == "web":
-            if project["mode"] == "hybrid" and target.is_file():
-                s["source"] = "ai"
-                rows[index] = [{"title": "AI · " + s["subject"], "file": target.name}]
-                continue
-            query = tuple(" ".join(s[k].casefold().split()) for k in ("query", "alternate"))
-            if cached.exists():
-                choices = load(cached)
-                if choices and all((target.parent / p["file"]).is_file() for p in choices):
-                    searches[query] = rows[index] = choices
-                    used.update({p["url"]: p for p in choices})
-                    continue
-            if query in searches:
-                # Reuse search results only. The choice and crop belong to each scene.
-                rows[index] = [photo.copy() for photo in searches[query]]
-                save(cached, rows[index])
-                continue
-            with log.track("Foto's · " + s["query"]):
-                print(f"     {s['query']}", flush=True)
-                choices = find(log, s, used)
-                if choices:
-                    searches[query] = choices
-                used.update({p["url"]: p for p in choices})
-                if not choices:
-                    if extra <= 0:
-                        raise ValueError(
-                            f"Geen geschikte foto voor {s['query']}. Probeer later opnieuw of pas de zoekopdracht in storyboard.json aan."
-                        )
-                    log.event("fallback", source="ai", cached=False)
-            if not choices:
-                extra -= 1
-                s["source"] = "ai"
-                with log.track(f"Vervangend AI-beeld {s['id']:02} · {s['query']}", ai=True):
-                    style = ""
-                    if template := project.get("blueprint"):
-                        layout = template["scenes"][s["id"] - 1]
-                        style = (
-                            "Visual direction: "
-                            + json.dumps(
-                                {
-                                    "style": template.get("instructions", ""),
-                                    "palette": layout.get("palette", []),
-                                },
-                                ensure_ascii=False,
-                            )
-                        )
-                    image(
-                        log,
-                        f"{s['subject']}. {s['query']}. {style} {s.get('visual', '')}",
-                        target,
-                    )
-        if not choices:
-            choices = [{"title": "AI · " + s["subject"], "file": target.name}]
-        rows[index] = choices
+    shots = board["scenes"]
+    web = [s for s in shots if s["source"] == "web"]
+    choices = search(log, web) if web else {}
+    rows = []
+    count = sum(s["source"] == "ai" for s in shots)
+    completed = 0
+    for shot in shots:
+        key = shot["id"]
+        options = choices.get(key, [])
+        source = shot["source"]
+        if source == "ai":
+            target = log.root / "assets" / f"{key:02}.png"
+            if not target.is_file():
+                try:
+                    with log.track(f"Beeld {key:02} · {shot['subject']}", ai=True, scenes=[key],
+                                   status=f"Beelden maken ({completed}/{count})"):
+                        image(log, "\n".join(filter(None, (shot["image_prompt"], shot.get("visual")))), target)
+                except (RuntimeError, ValueError, OSError) as exc:
+                    log.event("source_error", provider="AI-beeld", message=str(exc))
+            if target.is_file():
+                options = [{"title": "AI · " + shot["subject"], "file": target.name}]
+                completed += 1
+        if source in {"web", "ai"} and not options:
+            kind = "Find and use an actual web photograph" if source == "web" else "Create the requested image"
+            subject = shot.get("query") or shot.get("image_prompt") or shot["subject"]
+            shot.update(source="custom", visual=f"{kind}: {subject}. {shot.get('visual', '')}")
+            log.event("progress", message=f"AI werkt het beeld voor scène {key} zelf uit.")
+        rows.append(options)
     return rows, contact_sheet(log, rows)
 
 
@@ -198,13 +90,13 @@ def contact_sheet(log, rows):
         return sheet_path
 
 
-def export(root, board, candidates, selection):
+def export(root, board, candidates, selection, *, music_source=None):
     review = load(root / "review.json") if (root / "review.json").exists() else {}
     scenes, credits = [], []
     seen = set()
     for scene, choices, row in zip(board["scenes"], candidates, selection["scenes"], strict=True):
         photo = None
-        if scene["source"] != "graphic":
+        if choices:
             if not 1 <= row["choice"] <= len(choices):
                 raise ValueError("Verkeerd fotonummer")
             photo = choices[row["choice"] - 1].copy()
@@ -224,6 +116,8 @@ def export(root, board, candidates, selection):
         credits.append("AI-beeld via Codex in scène " + ", ".join(ai) + ".")
     if any(s["source"] == "web" for s in scenes):
         credits.insert(0, "Foto’s bijgesneden en geanimeerd. Bronnen en licenties")
+    if music_source:
+        credits.append(credit(music_source))
     save(root / "sources.json", [s["photo"] for s in scenes])
     caption, tags = selection["caption"].strip(), " ".join(selection["hashtags"])
     body = "\n".join(credits)

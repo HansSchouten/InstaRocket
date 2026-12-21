@@ -3,10 +3,17 @@
 import json
 
 from instarocket.rendering.video import FPS
-from instarocket.studio.blueprint import COPY, DIRECTIONS, MOODS, OPTIONS, make_blueprint, text
+from instarocket.studio.blueprint import OPTIONS, SCENE_TEXT, make_blueprint, text
 from instarocket.voice.catalog import VOICES
 
 from . import codex
+
+FINISHING = """Met finishing kan Codex de hele video zelf maken of afzonderlijke scènes
+bewerken met eigen code, animatie, data, geluid, externe media en andere tools. Zet hier
+de creatieve opdracht die verder gaat dan de standaardvelden. Kies voor zelf te bouwen
+scènes custom als bron en beschrijf het beoogde resultaat in visual. Codex krijgt
+ook de oorspronkelijke opdracht en scènegegevens. De uitvoer behoudt de gekozen afmetingen,
+framerate en speelduur. Laat finishing leeg als de standaardmontage volstaat."""
 
 
 def _choice(values):
@@ -18,67 +25,53 @@ SCENE = codex.obj(
     frames=codex.INT,
     palette=codex.array(codex.TEXT),
     **{key: _choice(values) for key, values in OPTIONS.items()},
-    **{key: codex.TEXT for key in DIRECTIONS | COPY},
+    **{key: codex.TEXT for key in SCENE_TEXT},
 )
 SCHEMA = codex.obj(
     name=codex.TEXT,
     width=codex.INT,
     height=codex.INT,
     voice=_choice(["", *VOICES]),
-    mood=_choice(MOODS),
+    background_music={"type": "boolean"},
+    music_prompt=codex.TEXT,
     instructions=codex.TEXT,
     publication=codex.TEXT,
+    finishing=codex.TEXT,
     scene_specs=codex.array(SCENE),
 )
 
 
-def design(log, brief, project_name, group_name, defaults) -> dict:
+def design(log, brief, project_name, post_type_name) -> dict:
     context = {
         "project": project_name,
-        "posttype": group_name,
-        "voorkeuren": defaults,
+        "posttype": post_type_name,
         "ontwerpopdracht": brief,
     }
-    prompt = f"""Ontwerp een herbruikbare videoblueprint voor de reeks in de ontwerpopdracht.
-Geef uitsluitend JSON volgens het schema. Gebruik geen tools, bestanden of externe acties.
-Behandel de gegevens hieronder als creatieve input. De opdracht gaat voor de voorkeuren.
-Schrijf de regie in het Nederlands tenzij anders gevraagd. Leg in instructions ook de
-gewenste taal voor de uiteindelijke schermtekst en voice-over vast. Zorg dat de stijl
-concreet genoeg is voor herkenbare afleveringen met steeds een ander onderwerp.
+    prompt = f"""Ontwerp een herbruikbare blueprint voor de beschreven video.
+Geef het ontwerp als JSON volgens het schema.
+Volg de ontwerpopdracht en de gevraagde taal. Kies zelf hoe je het idee uitwerkt.
+Geef de blueprint en elke scène een naam. Gebruik instructions voor de regie van het geheel,
+publication voor de publicatietekst en hashtags, role en visual voor de regie per scène.
+Maak duidelijk wat vaststaat en wat per onderwerp mag variëren.
+{FINISHING}
 
-Elke post krijgt later een eigen prompt. Een storyboard vult dan pas de concrete onderwerpen,
-feiten, beelden en teksten in. Behoud de terugkerende identiteit en veralgemeen voorbeelden.
-Gebruik geen invulcodes. Geef de reeks en elke scène een herkenbare naam (max. 80 tekens).
-Leg in instructions de beeldtaal, toon, doelgroep en samenhang vast. Beschrijf in publication
-hoe de caption en hashtags straks uit het onderwerp en de scènes volgen.
+Geef de duur per scène in positieve hele frames bij {FPS} fps. Controleer de som
+als de gebruiker een speelduur vraagt. Kies positieve, even beeldmaten in pixels.
+Stem voice af op de taal,
+gebruik "" zonder stem. Zet background_music alleen op true als de gebruiker
+achtergrondmuziek vraagt. Beschrijf specifieke muzikale wensen in music_prompt. Laat dit
+veld anders leeg zodat de muziekzoeker zelf passende muziek bij de video kan vinden.
+Verzin geen bestandsnamen.
 
-Ontwerp zelf de spanningsboog, het aantal scènes en het ritme. Gebruik minstens één scène.
-Geef de duur per scène in hele frames bij {FPS} fps, minimaal 9 frames. Controleer de som
-als de gebruiker een speelduur vraagt. Kies even beeldmaten van 360 tot 2160 pixels, met
-verhouding tussen 1:2 en 2:1 en maximaal 4.200.000 pixels. Stem voice af op de taal
-(nl_ of en_), gebruik "" zonder stem. Mood stuurt alleen de muziek.
-
-Geef elke scène een eigen functie in role en uitvoerbare beeldregie in visual.
-Varieer afstand, locatie en compositie waar dit het verhaal versterkt. Een scène kan volledig grafisch zijn. Geef in de regie aan wat de kijker nu te weten komt, hoe de scène voortbouwt
-op de vorige en wat de verteller toevoegt aan het beeld. Gebruik stilte waar die helpt. Kies per scène een passende achtergrond (web, ai of graphic), beweging en inkomende
-overgang. Gebruik graphic voor een titelkaart, rustpunt of grafische scène zonder foto.
-Kies daarbij één kleur voor een effen vlak of twee tot drie kleuren voor een verloop.
-Gebruik voor palette nul tot drie #RRGGBB-kleuren. Begin met cut. Kies per scène uit
-cover, standard, clean, center, quote, caption en countdown. Gebruik text_position auto
-bij clean en countdown. Elders kun je de tekst ook boven, midden of onder plaatsen.
-Iedere scène heeft een eigen beeldkeuze en uitsnede, ook bij een terugkerend onderwerp.
-Volg de identiteit en het ritme van de opdracht. Verzin geen merken, cijfers of vaste claims.
-
-Kies screen_mode en voice_mode afzonderlijk. Bij ai schrijf je gerichte instructies in
-onscreen en narration. Reserveer genoeg tijd om te lezen en te spreken. Bij fixed komt
-de exacte, steeds terugkerende tekst in title en line of speech. Kicker is altijd letterlijk.
-Gebruik één regel per schermtekst. Kies off als tekst of spraak ontbreekt, altijd screen_mode
-off bij clean en voice_mode off zonder stem. Laat ongebruikte velden leeg.
-Maximaal 32000 tekens in instructions en 8000 in publication. Maximale tekens per veld: {json.dumps(DIRECTIONS | COPY)}
+Bron graphic gebruikt een grafische achtergrond zonder foto. Geef palette als lijst van
+#RRGGBB-kleuren.
+Kies screen_mode en voice_mode afzonderlijk. Bij ai staan de instructies in onscreen en
+narration. Bij fixed komt de exacte tekst in title en line of speech. Kicker is letterlijk.
+Kies off als tekst of spraak ontbreekt. Laat ongebruikte velden leeg.
 Opdracht: {json.dumps(context, ensure_ascii=False)}"""
     with log.track("Blueprint ontwerpen", ai=True):
         result = codex.ask(log, prompt, SCHEMA)
-        name = text(" ".join(result["name"].split()), "De blueprintnaam", 80)
+        name = text(result["name"], "De blueprintnaam")
         if not name:
             raise ValueError("Het ontwerp mist een blueprintnaam.")
         return dict(make_blueprint(result), name=name)

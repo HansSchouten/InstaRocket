@@ -9,7 +9,8 @@ from pathlib import Path
 from uuid import UUID
 
 from instarocket.diagnostics.log import PRICING, Journal
-from instarocket.generation.plan import edit, generate, storyboard
+from instarocket.generation.music import prepare as prepare_music
+from instarocket.generation.plan import edit, storyboard
 from instarocket.projects import projects
 from instarocket.rendering.video import H, W
 from instarocket.storage import load, save, stamp
@@ -56,8 +57,8 @@ def _post_owner(root):
 def main():
     parser = argparse.ArgumentParser(description="Maak een video met lokale Codex en FFmpeg.")
     parser.add_argument("prompt", nargs="?", help="Wat moet de video laten zien?")
-    parser.add_argument("--duration", type=int, default=30, help="Duur in hele seconden")
-    parser.add_argument("--mode", choices=["hybrid", "web", "ai"], default="hybrid")
+    parser.add_argument("--duration", type=float, default=30, help="Duur in seconden")
+    parser.add_argument("--mode", choices=["auto", "hybrid", "web", "ai", "graphic"], default="auto")
     parser.add_argument(
         "--model", default="gpt-6.3-astra", choices=list(load(PRICING)["per_million"])
     )
@@ -68,13 +69,6 @@ def main():
         "--resume", type=Path, help="Hervat een bestaande productie of monteer die opnieuw"
     )
     parser.add_argument("--music", type=Path, help="Eigen geluidsbestand voor een nieuwe productie")
-    parser.add_argument(
-        "--max-extra-ai",
-        type=int,
-        choices=range(17),
-        metavar="N",
-        help="Maximaal aantal vervangende AI-foto's in hybrid (standaard 2)",
-    )
     args = parser.parse_args()
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
@@ -89,11 +83,8 @@ def main():
         root = args.resume.resolve()
         owner = _post_owner(root)
         project = load(root / "project.json")
-        if args.max_extra_ai is not None:
-            project["max_extra_ai"] = args.max_extra_ai
-            save(root / "project.json", project)
     else:
-        if not (args.prompt or "").strip() or args.duration < 1:
+        if not (args.prompt or "").strip() or args.duration <= 0:
             parser.error("Geef een prompt en een positieve duur in seconden.")
         if args.music and not args.music.is_file():
             parser.error("Het gekozen geluidsbestand bestaat niet.")
@@ -107,7 +98,7 @@ def main():
         root.mkdir(parents=True)
         music = None
         if args.music:
-            music = "music/track" + args.music.suffix.lower()
+            music = "music/" + args.music.name
             (root / "music").mkdir()
             shutil.copyfile(args.music, root / music)
         project = {
@@ -120,7 +111,8 @@ def main():
             "blueprint": None,
             "model": args.model,
             "music": music,
-            "max_extra_ai": 2 if args.max_extra_ai is None else args.max_extra_ai,
+            "background_music": bool(args.music),
+            "music_track": args.music.name if args.music else "",
         }
         if owner:
             from instarocket.studio.workspace import register_cli
@@ -134,18 +126,20 @@ def main():
     success = False
     try:
         board = storyboard(log, project["prompt"], project["duration"], project["mode"])
-        generate(log, board)
         from instarocket.generation.media import collect, export
 
         candidates, sheet = collect(log, board)
         selection = edit(log, project["prompt"], board, candidates, sheet)
-        with log.track("Bronvermelding en publicatietekst"):
+        project = load(root / "project.json")
+        prepare_music(log, root, project, board)
+        save(root / "project.json", project)
+        with log.track("Bronvermelding en publicatietekst", status="Publicatie"):
             if (root / "review.json").exists():
                 log.event("review", changes=load(root / "review.json"))
-            scenes = export(root, board, candidates, selection)
+            scenes = export(root, board, candidates, selection, music_source=project.get("music_source"))
         from instarocket.rendering.render import render
 
-        render(log, load(root / "project.json"), board, scenes)
+        render(log, project, scenes)
         success = True
     except Exception as exc:  # noqa: BLE001 - command boundary, retain traceback and return exit code 1
         log.event("failure", message=str(exc), traceback=traceback.format_exc())

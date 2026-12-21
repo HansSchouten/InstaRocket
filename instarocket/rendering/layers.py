@@ -6,10 +6,22 @@ import numpy as np
 from PIL import Image, ImageColor, ImageDraw, ImageFont
 
 
-def scene_spec(specs, uid):
-    if specs:
-        return specs[uid - 1]
-    return {"layout": "cover" if uid == 1 else "standard", "transition": "fade"}
+STYLE_KEYS = ("layout", "screen_mode", "voice_mode", "kicker", "palette", "transition", "text_position")
+
+
+def scene_spec(specs, uid, row=None):
+    """Resolve a scene independently, also when the editor added it after production."""
+    spec = {"layout": "standard", "transition": "fade"}
+    if specs and 1 <= uid <= len(specs):
+        spec.update(specs[uid - 1])
+    if row:
+        spec.update({key: row[key] for key in STYLE_KEYS if key in row})
+        if ("screen_mode" not in row and spec.get("screen_mode") == "off"
+                and any(row.get(k) for k in ("title", "line", "kicker"))):
+            spec["screen_mode"] = "fixed"
+        if "voice_mode" not in row and spec.get("voice_mode") == "off" and row.get("narration"):
+            spec["voice_mode"] = "fixed"
+    return spec
 
 
 def graphic(size, palette):
@@ -18,11 +30,10 @@ def graphic(size, palette):
         return Image.new("RGB", size, colors[0])
     rgb = np.array([ImageColor.getrgb(color) for color in colors], dtype=np.float32)
     y, x = np.mgrid[0:1:256j, 0:1:256j]
-    t = (0.25 * x + 0.75 * y)[..., None]
-    field = rgb[0] + (rgb[1] - rgb[0]) * t * t * (3 - 2 * t)
-    if len(rgb) == 3:
-        glow = np.exp(-3.2 * ((x - 0.94) ** 2 + (y + 0.03) ** 2))
-        field += (rgb[2] - field) * glow[..., None]
+    position = (0.25 * x + 0.75 * y) * (len(rgb) - 1)
+    index = np.minimum(position.astype(np.intp), len(rgb) - 2)
+    t = (position - index)[..., None]
+    field = rgb[index] + (rgb[index + 1] - rgb[index]) * t * t * (3 - 2 * t)
     return Image.fromarray(np.rint(field).astype("uint8")).resize(size, Image.Resampling.BICUBIC)
 
 
@@ -42,26 +53,47 @@ def font(size, face):
     return ImageFont.load_default(size=size)
 
 
-def _fit(text, face, size, limit, max_lines):
-    """Keep words together and avoid a single orphan at the end of a two-line title."""
-    words = text.split()
+def _wrap(text, face, width):
+    """Preserve intentional breaks. Split individual words only when they cannot fit."""
+    for paragraph in text.splitlines():
+        line = ""
+        for word in paragraph.split():
+            candidate = line + " " + word if line else word
+            if face.getlength(candidate) <= width:
+                line = candidate
+                continue
+            if line:
+                yield line
+            line = ""
+            if face.getlength(word) <= width:
+                line = word
+                continue
+            for char in word:
+                if line and face.getlength(line + char) > width:
+                    yield line
+                    line = ""
+                line += char
+        yield line
+
+
+def _fit(entries, unit, width, height):
+    """Scale the whole text group to the space available, keeping its hierarchy."""
     while True:
-        f = font(size, face)
-        lines = []
-        for word in words:
-            if lines and f.getlength(lines[-1] + " " + word) <= limit:
-                lines[-1] += " " + word
-            else:
-                lines.append(word)
-        if len(lines) <= max_lines and all(f.getlength(line) <= limit for line in lines):
-            break
-        if size == 1:
-            break
-        size = max(1, round(size * 0.93) - 1)
-    if len(lines) == 2:
-        options = [(" ".join(words[:i]), " ".join(words[i:])) for i in range(1, len(words))]
-        lines = min(options, key=lambda pair: max(map(f.getlength, pair)))
-    return f, lines
+        block, total = [], 0
+        for value, face, size, color in entries:
+            if not value.strip():
+                continue
+            f = font(max(1, round(size * unit)), face)
+            if block:
+                total += round(25 * unit)
+            for i, line in enumerate(_wrap(value, f, width)):
+                if i:
+                    total += round(f.size * 0.22)
+                block.append((line, f, total, color))
+                total += f.getbbox(line, anchor="lt")[3] if line else f.size
+        if total <= height or all(f.size == 1 for _, f, _, _ in block):
+            return block, total
+        unit *= min(0.9, (height / total) ** 0.5)
 
 
 def _luma(color):
@@ -86,18 +118,20 @@ def _veil(layer, position, top, bottom):
 
 def _typography(layer, spec, scene, has_media):
     layout = spec["layout"]
-    if layout == "clean" or spec.get("screen_mode") == "off":
+    if spec.get("screen_mode") == "off":
         return
+    if layout == "clean":
+        layout = "standard"
     width, height = layer.size
     unit = min(width, height) / 1080
     palette = spec.get("palette", [])
     on_light = bool(palette) and not has_media and min(map(_luma, palette)) > 152
     centered = layout != "standard"
     boxed = layout == "caption"
-    position = scene.get("text_position", spec.get("text_position", "auto"))
-    if position == "auto" or layout == "countdown":
+    position = spec.get("text_position", "auto")
+    if position == "auto":
         position = "center" if layout in {"center", "quote"} else "bottom"
-    limit = round(min(width * (0.78 if boxed else 0.85), 1440 * unit))
+    limit = max(1, round(width * (0.78 if boxed else 0.85)))
     ink = "#13161d" if on_light and not boxed else "#fcfcfb"
     accent = next((c for c in palette if has_media and _luma(c) > 160), ink)
     face, size = {
@@ -106,31 +140,17 @@ def _typography(layer, spec, scene, has_media):
         "quote": ("italic", 100),
         "center": ("bold", 112),
         "caption": ("bold", 58),
-        "countdown": ("bold", 72),
     }[layout]
     entries = [
-        (spec.get("kicker", ""), "bold", 30, 1, accent),
-        (scene["title"], face, size, 2, ink),
-        (scene["line"], "body", 46, 2 if layout == "countdown" else 3, ink),
+        (spec.get("kicker", ""), "bold", 30, accent),
+        (scene.get("title", ""), face, size, ink),
+        (scene.get("line", ""), "body", 46, ink),
     ]
-    block, total = [], 0
-    for value, face, size, count, color in entries:
-        if not value.strip():
-            continue
-        f, lines = _fit(value, face, round(size * unit), limit, count)
-        if block:
-            total += round(25 * unit)
-        for i, line in enumerate(lines):
-            if i:
-                total += round(f.size * 0.22)
-            block.append((line, f, total, color))
-            total += f.getbbox(line, anchor="lt")[3]
+    upper, lower = height * 0.115, height * 0.86
+    block, total = _fit(entries, unit, limit, max(1, lower - upper))
     if not block:
         return
-    top = round({"top": height * 0.115, "center": (height - total) / 2,
-                 "bottom": height * 0.86 - total}[position])
-    if layout == "countdown":
-        top = max(top, round(height * 0.377 + min(width, height) * 0.24))
+    top = round({"top": upper, "center": (upper + lower - total) / 2, "bottom": lower - total}[position])
     x = width // 2 if centered else round(0.075 * width)
     draw = ImageDraw.Draw(layer)
     if boxed:
@@ -146,24 +166,7 @@ def _typography(layer, spec, scene, has_media):
 
 
 def overlay(spec, scene, width, height, has_media):
-    """Return one transparent layer and whether to composite time-varying digits."""
+    """Return the transparent text layer shared by the preview and export."""
     layer = Image.new("RGBA", (width, height))
     _typography(layer, spec, scene, has_media)
-    counter = spec["layout"] == "countdown"
-    if counter:
-        x, y = width / 2, height * 0.377
-        r = 0.19 * min(width, height)
-        ImageDraw.Draw(layer).ellipse(
-            (x - r, y - r, x + r, y + r), fill=(9, 11, 16, 185),
-            outline=(255, 255, 255, 220), width=max(1, round(r * 0.018)),
-        )
-    return layer, counter
-
-
-def digits(width, height, label):
-    r = 0.19 * min(width, height)
-    edge = round(r) * 2
-    frame = Image.new("RGBA", (edge, edge))
-    f = font(round(min(0.96, 2.45 / len(label)) * r), "bold")
-    ImageDraw.Draw(frame).text((edge / 2, edge / 2), label, font=f, fill="white", anchor="mm")
-    return frame
+    return layer

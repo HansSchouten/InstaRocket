@@ -1,94 +1,88 @@
 """Editorial instructions and final copy for each independently planned scene."""
 
 import json
-import re
 
 from instarocket.rendering.video import FPS
 
 
 def prompt(project):
-    template = project.get("blueprint")
-    voice = project.get("voice", "")
+    template = project.get("blueprint") or {}
+    mode = project.get("mode", "auto")
+    sources = "Choose how to make the video."
+    if not template and mode != "auto":
+        sources = f"Use the selected media preference ({mode}) unless the brief asks for a different approach."
     if template:
-        directions = []
-        for scene in template["scenes"]:
-            row = {
-                k: scene[k] for k in (
-                    "name", "role", "layout", "source", "motion", "text_position",
-                    "visual", "palette", "screen_mode", "kicker",
-                ) if scene.get(k)
-            }
-            row["seconds"] = round(scene["frames"] / FPS, 3)
-            if scene["screen_mode"] == "fixed":
-                row.update(title=scene["title"], line=scene["line"])
-            elif scene["screen_mode"] == "ai":
-                row["onscreen"] = scene.get("onscreen", "")
-            if voice:
-                mode = row["voice_mode"] = scene["voice_mode"]
-                if mode == "fixed":
-                    row["speech"] = scene["speech"]
-                elif mode == "ai":
-                    row["narration"] = scene.get("narration", "")
-            directions.append(row)
-        data = {
-            "style": template["instructions"],
-            "publication": template["publication"],
-            "scenes": directions,
+        directions = {
+            "style": template.get("instructions", ""),
+            "publication": template.get("publication", ""),
+            "scenes": [
+                {"template_index": i, **{k: v for k, v in scene.items() if k != "id" and v}}
+                for i, scene in enumerate(template["scenes"], 1)
+            ],
         }
-        direction = f"""Use exactly {len(directions)} scenes in the supplied order. Follow their
-individual directions and timings, including fixed fields. Fill screen text or narration
-only when its mode is ai. Return empty strings for fixed or disabled fields, which are
-inserted locally. Creative direction: {json.dumps(data, ensure_ascii=False, separators=(",", ":"))}"""
+        sources += f"""
+Use the blueprint as the default. Preserve its order, timing, media choices, fixed copy
+and settings unless the user asks for changes. You can add, remove, reorder, split or
+replace scenes as needed. Reference the original template_index, or use 0 for new scenes.
+A null style inherits the original settings. Null text or narration keeps fixed copy,
+otherwise leaves that layer empty. To clear fixed copy explicitly, use empty strings.
+Blueprint: {json.dumps(directions, ensure_ascii=False, separators=(",", ":"))}"""
+    requested = project.get("finishing") or template.get("finishing", "")
+    if requested:
+        sources += f"""
+These directions already go to production. Return empty finishing to keep them, or the
+complete revised directions if a change is needed: {json.dumps(requested, ensure_ascii=False)}"""
+    sources += """
+When a voice is enabled or requested, write natural narration timed to the scene and requested
+pace. It can flow across cuts. Use null for silence."""
+    return f"""{sources}
+The production worker can build the entire film from scratch. Choose the most effective
+approach for the brief, including one continuous shot. Choose media.source custom for
+work the production worker should create. Describe each shot in visual. Give the
+worker a concrete production direction in finishing. It receives
+the brief and timed scenes, can write code, fetch media and data, render assets and design
+sound. Custom scenes use a blank canvas until that work runs. No placeholder photos needed.
+Use graphic for a simple colour background. Only request web for an actual photo (query
+and alternative), or ai for a generated still (standalone image_prompt). Use null style
+when no built-in treatment is needed. Palette uses #RRGGBB colours. Set text to null
+unless a built-in overlay is useful. Leave finishing empty when the base edit suffices.
+Use {round(project["duration"] * FPS)} frames at {FPS} fps. Return duration_override_frames
+as 0 unless the brief explicitly changes the total duration, then give the new total in
+frames. Allocate positive frame counts matching the total.
+Follow the requested language and publication directions. Caption and hashtags may be
+empty. Research factual material and named sources when relevant. Do not invent credits."""
+
+
+def copy(shot, scene):
+    """Resolve optional copy while preserving inherited fixed lines on untouched scenes."""
+    overlay = shot.pop("text")
+    if overlay is None:
+        if scene.get("screen_mode") != "fixed":
+            scene["screen_mode"] = "off"
+        overlay = {key: scene.get(key, "") for key in ("kicker", "title", "line")}
     else:
-        direction = f"""Choose the number, order, pace and purpose of the scenes to serve the brief.
-Total exactly {round(project["duration"] * FPS)} frames at {FPS} fps. Each scene needs at
-least 9 frames. Allow enough time to read and listen. Give each scene a short descriptive
-name, role and individual layout. Use clean for no typography. Use text_position auto for
-clean and countdown. Start with cut. Set palette to zero to three #RRGGBB colours.
-Choose music to suit the brief, silent for no music. Use an empty string for unused fields."""
-    language = "Dutch" if voice.startswith("nl_") else "English"
-    speech = f"""Narrate in natural {language} with continuity between scenes. Allow about
-1.75 spoken words per second and at most 400 characters per scene. Leave room for silence.
-Write spoken lines only, no stage directions.""" if voice else ""
-    return f"""{direction}
-Follow the requested language, audience and visual identity. Write the shot direction in
-visual for the editor. Plan each asset to match that direction and the space for typography.
-Write concise screen titles (up to 43 characters) and supporting lines (up to 80) as needed.
-{speech}
-Follow publication instructions for the caption and hashtags. Keep hashtags in a separate
-array. Avoid fabricated facts, claims, quotations and credits. No media has been verified yet."""
-
-
-def _short(text, limit):
-    text = " ".join(text.split())
-    if len(text) <= limit:
-        return text
-    head = text[: limit - 1]
-    return (head.rsplit(" ", 1)[0] or head) + "…"
-
-
-def copy(shot, scene, voice):
-    screen = "off" if scene["layout"] == "clean" else scene["screen_mode"]
-    spoken = scene["voice_mode"] if voice else "off"
-    for field, limit in (("title", 43), ("line", 80)):
-        if screen == "ai":
-            shot[field] = _short(shot.get(field, ""), limit)
+        if not any(overlay.values()):
+            scene["screen_mode"] = "off"
+        elif scene.get("screen_mode") == "fixed":
+            scene.update(overlay)
         else:
-            shot[field] = scene[field] if screen == "fixed" else ""
-    if spoken == "ai":
-        shot["narration"] = shot.get("narration", "").strip()[:400]
+            scene["screen_mode"] = "ai"
+    scene["kicker"] = overlay["kicker"]
+    shot.update(title=overlay["title"].strip(), line=overlay["line"].strip())
+    speech = shot.get("narration")
+    if scene.get("voice_mode") == "fixed" and speech != "":
+        if speech is not None:
+            scene["speech"] = speech
+        speech = scene["speech"]
     else:
-        shot["narration"] = scene["speech"] if spoken == "fixed" else ""
-    shot["visual"] = shot.get("visual", "").strip()[:4000] or scene.get("visual", "")
+        scene["voice_mode"] = "ai" if speech else "off"
+    shot["narration"] = (speech or "").strip()
+    shot["visual"] = shot.get("visual", "").strip() or scene.get("visual", "")
 
 
 def publication(board):
-    tags = {}
-    for item in board["hashtags"]:
-        word = re.sub(r"\W", "", item)
-        if word:
-            tags.setdefault(word.casefold(), "#" + word)
+    tags = [item.strip().lstrip("#") for item in board["hashtags"]]
     board.update(
-        copy_origin="generated", caption=board["caption"].strip()[:6000],
-        hashtags=list(tags.values()),
+        copy_origin="generated", caption=board["caption"].strip(),
+        hashtags=["#" + tag for tag in tags if tag],
     )

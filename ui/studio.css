@@ -308,6 +308,36 @@ nav {
   gap: 10px;
   font-size: 13px;
 }
+#ir.liveMontage nav button:not([data-action=editor]),
+#ir.liveMontage .tools > button,
+#ir.liveMontage .left .heading button,
+#ir.liveMontage .timehead :is(button, i) {
+  display: none;
+}
+#ir #liveTools {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+#livePhase {
+  color: #b7c1ed;
+}
+#livePhase.failed {
+  color: #ff9696;
+}
+#ir .liveCopy {
+  margin-bottom: 22px;
+}
+#ir .liveCopy p {
+  color: #d3d4de;
+  line-height: 1.55;
+  margin: 6px 0 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+#ir.liveMontage :is(#rows, #strip) button {
+  cursor: pointer;
+}
 #ir main {
   min-height: 0;
   flex: 1;
@@ -595,6 +625,16 @@ aside {
   max-height: 105px;
   width: 100%;
 }
+#ir .sourceResult {
+  display: grid;
+  gap: 5px;
+  padding: 14px 0;
+  border-bottom: 1px solid var(--line);
+  color: var(--ink);
+  text-decoration: none;
+  overflow-wrap: anywhere;
+}
+#ir .sourceResult:hover { color: var(--accent) }
 #ir button.photo:hover {
   border-color: #ffffffad;
 }

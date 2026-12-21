@@ -10,8 +10,8 @@ const plannerWeekday = (date) => (plannerNoon(date).getDay() + 6) % 7;
 function plannerGroups(workspace, date) {
   const override = workspace.calendar_exceptions?.[date];
   const day = plannerWeekday(date);
-  return workspace.groups.filter((g) =>
-    override ? override.folders.includes(g.id) : g.days.includes(day),
+  return workspace.post_types.filter((g) =>
+    override ? override.post_type_ids.includes(g.id) : g.days.includes(day),
   );
 }
 
@@ -86,19 +86,21 @@ function createPlanner({
     }
     return dates.get(date) || [];
   }
-  const color = (id) => colors[space().groups.findIndex((g) => g.id === id) % colors.length] || colors[0];
+  const postType = (post) =>
+    space().post_types.find((g) => g.id === post.post_type_id) ?? { id: null, name: "Zonder posttype" };
+  const color = (id) => colors[space().post_types.findIndex((g) => g.id === id) % colors.length] || "var(--dim)";
   const dot = (id) => `<span class="dot" style="background:${color(id)}"></span>`;
   const symbols = { concept: "pen", ingepland: "clock", geplaatst: "check" };
   const exceptionMark = '<span class="calDiamond" aria-hidden="true"></span>';
   const undated = () => space().posts.filter((p) => p.status === "concept" && !p.planned_date && !p.when);
   const available = (date, posts = postsOn(date)) => {
-    const filled = new Set(posts.map((p) => p.folder));
+    const filled = new Set(posts.map((p) => p.post_type_id));
     return plannerGroups(space(), date).filter((g) => !filled.has(g.id));
   };
   function defaults() {
     return {
       date: selected,
-      folder: available(selected)[0]?.id || plannerGroups(space(), selected)[0]?.id || "",
+      post_type_id: available(selected)[0]?.id ?? plannerGroups(space(), selected)[0]?.id ?? null,
     };
   }
 
@@ -130,7 +132,7 @@ function createPlanner({
   // suggestions, so it can never hide an actual post or change its status.
   function day(date) {
     const posts = postsOn(date).sort((a, b) => (a.when || "z").localeCompare(b.when || "z"));
-    const entries = posts.map((p) => ({ post: p, group: space().groups.find((g) => g.id === p.folder) }));
+    const entries = posts.map((post) => ({ post, group: postType(post) }));
     for (const group of available(date, posts)) entries.push({ group });
     const override = space().calendar_exceptions?.[date];
     return { date, entries, override };
@@ -138,13 +140,13 @@ function createPlanner({
   const postTime = (post) => post.when?.slice(11, 16);
   function slotLabel({ post, group }) {
     return post
-      ? [postTime(post), post.title, statuses[post.status], group?.name].filter(Boolean).join(" · ")
+      ? [postTime(post), post.title, statuses[post.status], group.name].filter(Boolean).join(" · ")
       : group.name;
   }
   function event({ post, group }) {
     const mark = post ? icon(symbols[post.status]) : '<span class="calOpen"></span>';
-    return `<span class="calEvent ${post ? "calActual" : ""}" style="--slot:${color(group?.id)}">
-      ${mark}<span>${esc(post?.title || group?.name)}</span>
+    return `<span class="calEvent ${post ? "calActual" : ""}" style="--slot:${color(group.id)}">
+      ${mark}<span>${esc(post?.title || group.name)}</span>
       ${post ? `<small>${esc([postTime(post), statuses[post.status]].filter(Boolean).join(" · "))}</small>` : ""}
     </span>`;
   }
@@ -156,7 +158,7 @@ function createPlanner({
       .filter(Boolean)
       .join(" · ");
     const visible = month ? entries.slice(0, 2) : entries;
-    const note = override?.note || (override && !override.folders.length ? "Vrij" : "");
+    const note = override?.note || (override && !override.post_type_ids.length ? "Vrij" : "");
     const num = +date.slice(-2);
     return `<button class="calCell${outside ? " calOutside" : ""}" data-action="plannerDate" data-key="${date}" aria-pressed="${date === selected}" ${date === today ? 'aria-current="date"' : ""} aria-label="${esc(label)}" title="${esc(label)}">
       <span class="calStamp">
@@ -204,14 +206,15 @@ function createPlanner({
             "calDetailItem",
             "Nieuwe post · " + group.name,
           );
-        const info = [group?.name, postTime(post), statuses[post.status]].filter(Boolean).join(" · ");
-        return `<div class="calDetailItem" data-post="${esc(post.id)}">${dot(post.folder)}
+        const info = [group.name, postTime(post), statuses[post.status]].filter(Boolean).join(" · ");
+        return `<div class="calDetailItem" data-post="${esc(post.id)}">${dot(group.id)}
         ${button("enter", post.id, `<span>${esc(post.title)}<small>${esc(info)}</small></span>`, "calTitle")}
         ${button("meta", post.id, icon("sliders"), "flat", "Postinstellingen · " + post.title)}
       </div>`;
       })
       .join("");
-    const groups = space().groups.length;
+    const canEdit = space().post_types.length || override;
+    const hasDrafts = undated().length;
     return `<section class="calBox calDetail" aria-live="polite">
       <h2>${capital(format(date, { weekday: "long", day: "numeric", month: "long" }))}
         ${btn("new", "", "plus", "flat", "Nieuwe post op " + fullDate(date).toLowerCase())}
@@ -219,20 +222,16 @@ function createPlanner({
       ${override ? `<div class="calChange">${exceptionMark}Uitzondering</div>` : ""}
       ${override?.note ? `<p class="calMemo">${esc(override.note)}</p>` : ""}
       ${scheduled || '<p class="calEmpty">Geen post gepland.</p>'}
-      ${
-        !groups
-          ? btn("addGroup", "Nieuw posttype", "plus", "secondary")
-          : `<div class="calButtons">
-        ${btn("plannerEdit", "Dag aanpassen", "pen", "secondary")}
-        ${undated().length ? btn("plannerExisting", "Concept kiezen", "copy", "flat") : ""}
-      </div>`
-      }
+      ${canEdit || hasDrafts ? `<div class="calButtons">
+        ${canEdit ? btn("plannerEdit", "Dag aanpassen", "pen", "secondary") : ""}
+        ${hasDrafts ? btn("plannerExisting", "Concept kiezen", "copy", "flat") : ""}
+      </div>` : ""}
     </section>`;
   }
   function rhythm() {
     const rows = week
       .map((name, i) => {
-        const matches = space().groups.filter((g) => g.days.includes(i));
+        const matches = space().post_types.filter((g) => g.days.includes(i));
         const labels = matches.map((g) => `<span>${dot(g.id)}${esc(g.name)}</span>`).join("");
         return button(
           "weekday",
@@ -245,8 +244,7 @@ function createPlanner({
       .join("");
     return `<section class="calBox calRhythm">
       <h2>${icon("calendar")}Weekritme</h2>
-      <p>Kies per weekdag de vaste posttypes.</p>
-      ${space().groups.length ? rows : "<p>Maak eerst een posttype aan.</p>"}
+      ${space().post_types.length ? "<p>Kies per weekdag de vaste posttypes.</p>" + rows : "<p>Maak eerst een posttype aan om een weekritme in te stellen.</p>"}
     </section>`;
   }
   function view() {
@@ -265,11 +263,11 @@ function createPlanner({
     const override = space().calendar_exceptions?.[selected];
     const chosen = plannerGroups(space(), selected);
     const regular = space()
-      .groups.filter((g) => g.days.includes(plannerWeekday(selected)))
+      .post_types.filter((g) => g.days.includes(plannerWeekday(selected)))
       .map((g) => g.name)
       .join(", ");
     const choices = space()
-      .groups.map(
+      .post_types.map(
         (g) =>
           `<label><input type="checkbox" class="plannerGroup" value="${esc(g.id)}" ${chosen.includes(g) ? "checked" : ""}>${dot(g.id)}${esc(g.name)}</label>`,
       )
@@ -279,16 +277,16 @@ function createPlanner({
       `<p class="description">Pas alleen deze datum aan. Laat alles leeg om een dag over te slaan. Bestaande posts blijven staan.</p>
       <div class="calRegular">Weekritme · ${esc(regular || "Vrij")}</div>
       <div class="dayOptions">${choices}</div>
-      ${btn("plannerClear", "Alles uitvinken", "", "flat")}
+      ${choices ? btn("plannerClear", "Alles uitvinken", "", "flat") : ""}
       <div class="field calNoteField"><label for="plannerNote">Notitie · optioneel</label>
-      <input id="plannerNote" maxlength="280" placeholder="Bijvoorbeeld Kerstmis" value="${esc(override?.note)}"></div>`,
+      <input id="plannerNote" placeholder="Bijvoorbeeld Kerstmis" value="${esc(override?.note)}"></div>`,
       (override ? btn("plannerReset", "Weekritme herstellen", "reset", "flat") : "") +
         btn("plannerSave", "Alleen deze dag opslaan", "check", "primary"),
     );
   }
   function choosePost() {
     const slots = new Set(plannerGroups(space(), selected).map((g) => g.id));
-    const list = undated().sort((a, b) => Number(slots.has(b.folder)) - Number(slots.has(a.folder)));
+    const list = undated().sort((a, b) => Number(slots.has(b.post_type_id)) - Number(slots.has(a.post_type_id)));
     popup(
       "Concept kiezen",
       `<p class="description">Koppel een concept aan ${esc(fullDate(selected).toLowerCase())}. De status blijft Concept.</p>` +
@@ -297,7 +295,7 @@ function createPlanner({
             button(
               "plannerAssign",
               p.id,
-              `${dot(p.folder)}<span>${esc(p.title)}<small>${esc(space().groups.find((g) => g.id === p.folder)?.name)}</small></span>${icon("plus")}`,
+              `${dot(p.post_type_id)}<span>${esc(p.title)}<small>${esc(postType(p).name)}</small></span>${icon("plus")}`,
               "option calAssign",
             ),
           )
@@ -342,7 +340,7 @@ function createPlanner({
         selected = key;
         break;
       case "plannerNew":
-        idea({ folder: key }, false, "", selected);
+        idea({ post_type_id: key }, false, "", selected);
         return true;
       case "plannerEdit":
         editDay();
@@ -356,7 +354,7 @@ function createPlanner({
       case "plannerSave":
         submit("calendar_exception", {
           date: selected,
-          folders: $$(".plannerGroup:checked").map((el) => el.value),
+          post_type_ids: $$(".plannerGroup:checked").map((el) => el.value),
           note: $("#plannerNote").value.trim(),
         });
         return true;
@@ -372,7 +370,7 @@ function createPlanner({
         submit("metadata", {
           post: p.id,
           title: p.title,
-          folder: p.folder,
+          post_type_id: p.post_type_id,
           status: "concept",
           planned_date: selected,
           when: "",

@@ -1,7 +1,7 @@
 // Review actual differences. Original positions are independent of saved scene IDs.
 function blueprintChanges(original, proposal, order) {
   const labels = {
-    name: "Naam", width: "Breedte", height: "Hoogte", voice: "Stem", mood: "Muziek",
+    name: "Naam", width: "Breedte", height: "Hoogte", voice: "Stem", background_music: "Achtergrondmuziek", music_prompt: "Muziekstijl", music_track: "Nummer", finishing: "AI-regie",
     instructions: "Stijl en vertelwijze", publication: "Caption en hashtags",
     frames: "Duur", role: "Rol", visual: "Beeldregie", source: "Beeldbron", layout: "Lay-out",
     motion: "Camera", transition: "Overgang", text_position: "Tekstpositie", palette: "Kleuren",
@@ -83,7 +83,7 @@ function createBlueprintReview({ $, icon, esc, btn, toast, read, write, request,
     show("Blueprint aanpassen",
       `<div class="bpContext">${icon("layers")} ${esc(snapshot.name || "Blueprint")} · ${scene ? esc((focus + 1) + ". " + scene.name) : "Algemeen"}</div>
       <label for="bpBrief">Wat wil je veranderen?</label>
-      <textarea id="bpBrief" rows="5" maxlength="32000" placeholder="Bijvoorbeeld: maak de opening korter en eindig met een vraag.">${esc(brief)}</textarea>
+      <textarea id="bpBrief" rows="5" placeholder="Bijvoorbeeld: maak de opening korter en eindig met een vraag.">${esc(brief)}</textarea>
       <div id="changeStatus" role="status"></div>`,
       `<button class="flat" data-dismiss>Annuleren</button><button class="primary" id="bpPropose">${icon("ai")}Voorstel maken</button>`);
     $("#bpPropose").onclick = () => {
@@ -114,23 +114,17 @@ function createBlueprintReview({ $, icon, esc, btn, toast, read, write, request,
       `<label class="bpDifference"><input type="checkbox" checked value="${i}"><span>${esc(label)}</span>
       <span class="bpOld">${value(field, before)}</span><span class="bpNew">${value(field, after)}</span></label>`
     ).join("");
-    const usage = result.tokens == null ? "" :
-      `<small>${result.tokens.toLocaleString("nl-NL")} tokens · API-schatting $${result.estimated_usd.toFixed(4)}</small>`;
     show("Wijzigingsvoorstel", `
       ${copy ? '<p class="description">De opgeslagen blueprint is intussen gewijzigd. Je bewerkt een kopie.</p>' : ""}
       <p class="description">${esc(reason || brief)}</p>
       <div class="bpDiffLabels"><span>Huidig</span><span>Voorstel</span></div>${rows}`,
-      `${usage}<button class="flat" id="bpAgain">Prompt aanpassen</button>
+      `<button class="flat" id="bpAgain">Prompt aanpassen</button>
        <button class="primary" id="bpApply">${icon("check")}Overnemen</button>`);
     $("#bpAgain").onclick = () => prompt(focus, brief);
     $("#bpApply").onclick = () => {
       const selected = [...dialog().querySelectorAll("input:checked")].map((item) => +item.value);
       if (!selected.length) return dialog().close();
       const { next, focus: target } = apply(selected, focus);
-      if (next.scenes.some((row) => row.layout === "clean" && row.screen_mode !== "off")) {
-        $("#bpChangeError").textContent = "Kies bij ‘Zonder tekst’ ook de wijziging die de schermtekst uitzet.";
-        return;
-      }
       dialog().close();
       write(next, target);
       undo = { before: original, focus, applied: JSON.stringify(read()) };

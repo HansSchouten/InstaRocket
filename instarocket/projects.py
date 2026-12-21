@@ -18,33 +18,52 @@ _LOCK = threading.RLock()
 _registry = {}
 _last_scan = None
 
+
+def production_assets(post_root):
+    """Files explicitly placed in this project's media and branding folders."""
+    project_root = post_root.parent.parent
+    if post_root.parent.name != "posts" or project_root.parent != DIRECTORY:
+        return
+    for folder in ("assets", "branding"):
+        base = project_root / folder
+        if base.resolve() != base:
+            continue
+        for path in base.rglob("*"):
+            if path.is_file() and path.resolve() == path:
+                yield path.relative_to(project_root), path
+
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS project (
     id TEXT PRIMARY KEY, revision INTEGER NOT NULL DEFAULT 0
 );
 CREATE TABLE IF NOT EXISTS post_types (
-    id TEXT PRIMARY KEY, name TEXT NOT NULL COLLATE NOCASE UNIQUE,
-    days TEXT NOT NULL, default_type TEXT NOT NULL, defaults TEXT NOT NULL
+    id TEXT PRIMARY KEY, name TEXT NOT NULL COLLATE NOCASE UNIQUE
+);
+CREATE TABLE IF NOT EXISTS weekly_schedule (
+    post_type_id TEXT NOT NULL REFERENCES post_types(id) ON DELETE CASCADE,
+    weekday INTEGER NOT NULL CHECK (weekday BETWEEN 0 AND 6),
+    PRIMARY KEY (post_type_id, weekday)
 );
 CREATE TABLE IF NOT EXISTS blueprints (
-    id TEXT PRIMARY KEY, folder TEXT NOT NULL REFERENCES post_types(id),
+    id TEXT PRIMARY KEY, post_type_id TEXT REFERENCES post_types(id) ON DELETE SET NULL,
     name TEXT NOT NULL COLLATE NOCASE, design TEXT NOT NULL,
-    UNIQUE (folder, name)
+    UNIQUE (post_type_id, name)
 );
 CREATE TABLE IF NOT EXISTS calendar (
     day TEXT PRIMARY KEY, entry TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS posts (
-    id TEXT PRIMARY KEY, folder TEXT NOT NULL REFERENCES post_types(id),
+    id TEXT PRIMARY KEY, post_type_id TEXT REFERENCES post_types(id) ON DELETE SET NULL,
     title TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'concept',
     scheduled TEXT NOT NULL DEFAULT '', planned_date TEXT NOT NULL DEFAULT '',
     created TEXT NOT NULL, deleted_at TEXT,
     stage TEXT NOT NULL DEFAULT 'idea', prompt TEXT NOT NULL,
-    type_id TEXT NOT NULL DEFAULT '', type_name TEXT NOT NULL DEFAULT '',
-    settings TEXT NOT NULL, blueprint TEXT, summary TEXT NOT NULL DEFAULT '{}'
+    blueprint_id TEXT REFERENCES blueprints(id) ON DELETE SET NULL,
+    blueprint_snapshot TEXT, settings TEXT NOT NULL, summary TEXT NOT NULL DEFAULT '{}'
 );
 CREATE INDEX IF NOT EXISTS posts_active ON posts(deleted_at, created DESC);
-CREATE INDEX IF NOT EXISTS posts_by_type ON posts(folder, status, created DESC);
+CREATE INDEX IF NOT EXISTS posts_by_type ON posts(post_type_id, status, created DESC);
+CREATE INDEX IF NOT EXISTS posts_by_blueprint ON posts(blueprint_id) WHERE blueprint_id IS NOT NULL;
 CREATE INDEX IF NOT EXISTS posts_by_date ON posts(planned_date, scheduled);
 """
 

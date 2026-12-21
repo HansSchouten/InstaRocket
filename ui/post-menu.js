@@ -51,7 +51,9 @@ function createPostMenu({ root, $, icon, esc, postById, task }) {
     const item = (action, symbol, label, disabled = false) =>
       `<button role="menuitem" tabindex="-1" data-action="${action}" data-key="${esc(key)}" ${disabled ? 'disabled aria-describedby="postMenuBusy"' : ""}>${icon(symbol)}${label}</button>`;
     menu.innerHTML = `<div class="postMenuTitle" title="${esc(post.title)}">${esc(post.title)}</div>
-      ${card ? item("enter", waiting ? "clock" : "expand", waiting ? "Naar wachtrij" : "Post openen") : ""}
+      ${card && waiting ? item("jobs", "clock", "Naar wachtrij") : ""}
+      ${card && !waiting && post.stage !== "plan" ? item("enter", "expand", "Post openen") : ""}
+      ${post.stage !== "idea" ? item("openStoryboard", "film", "Storyboard bekijken") : ""}
       ${item("meta", "sliders", "Postinstellingen")}
       ${card?.matches(".postcard") ? item("variant", "copy", "Variant maken") : ""}
       <hr role="separator">

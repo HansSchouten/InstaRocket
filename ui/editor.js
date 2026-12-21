@@ -64,6 +64,7 @@ export default function mount({ parentElement, data, setTriggerValue }) {
     undo: "m8 4-5 5 5 5M3 9h11a6 6 0 0 1 6 6v3",
     redo: "m16 4 5 5-5 5m5-5H10a6 6 0 0 0-6 6v3",
     history: "M3 4v6h6M3 10a9 9 0 1 1 2 8m7-11v5l3 2",
+    log: "M9 5h12M9 12h12M9 19h12M3 5h1M3 12h1M3 19h1",
     film: "M3 4h18v16H3zM7 4v16M17 4v16M3 9h4m10 0h4M3 15h4m10 0h4",
     music:
       "M9 17V5l11-2v13M9 17a3.5 2.7 0 1 1-7 0 3.5 2.7 0 1 1 7 0M20 16a3.5 2.7 0 1 1-7 0 3.5 2.7 0 1 1 7 0",
@@ -139,14 +140,33 @@ export default function mount({ parentElement, data, setTriggerValue }) {
     clock = 0;
   const cur = () => doc.scenes[idx],
     item = (s) => s.file ? cfg.library[s.file] : null;
-  const usesMedia = (s) => !!s.file && images["proof" + s.uid]?.uses_media !== false;
-  const styleOf = (s) => cfg.settings.blueprint?.scenes?.[s.uid - 1] || {};
-  const canShowText = (spec) => spec.layout !== "clean" && spec.screen_mode !== "off";
+  const usesMedia = (s) => !!s.file;
+  const styleOf = (s) => ({ ...cfg.settings.blueprint?.scenes?.[s.uid - 1], ...s });
+  const layouts = { standard: "Titel links", cover: "Grote titel", center: "Gecentreerd",
+    quote: "Citaat", caption: "Tekst in kader", clean: "Minimalistisch" };
+  const canShowText = (spec) => spec.screen_mode !== "off";
   const labelOf = (s) => (canShowText(styleOf(s)) && s.title) || styleOf(s).name || "Zonder titel";
+  function previewLabel(s) {
+    if (images["proof" + s.uid]?.still) return "AI-tussenbeeld";
+    if (s.file) return s.choice ? "Gekozen beeld" : "Voorlopig beeld";
+    return s.source === "graphic" ? "Grafische scène" : "Beeld ontbreekt nog";
+  }
+  function liveStatus() {
+    const job = cfg.queue.find((j) => j.project_id === cfg.workspace.project_id &&
+      j.project === cfg.project && ["produce", "build"].includes(j.action));
+    const phase = $("#livePhase"), log = $("#liveTools button");
+    phase.textContent = job?.state === "running" ? job.message || "Bezig"
+      : job?.state === "pending" ? "In wachtrij"
+      : job?.state === "failed" ? "Productie mislukt" : "Voorbeeld";
+    phase.className = "taskDetail " + (job?.state || "");
+    log.hidden = !job;
+    if (job) log.dataset.key = job.project_id + "|" + job.id;
+  }
   const offset = (i) => doc.scenes.slice(0, i).reduce((a, s) => a + s.frames, 0) / 30;
   const duration = () => offset(doc.scenes.length);
   const view = $("#canvas"),
     ctx = view.getContext("2d");
+  const rendered = createRenderPreview(draw, refreshPreviews);
   function toast(msg, bad = false, undoPost = "") {
     const t = $("#toast");
     t.hidden = false;
@@ -161,19 +181,21 @@ export default function mount({ parentElement, data, setTriggerValue }) {
     toastTimer = setTimeout(() => (t.hidden = true), bad || undoPost ? 8000 : 3300);
   }
   function status() {
-    $("#saved").innerHTML = changed ? "Opslaan…" : icon("cloud") + "Opgeslagen";
+    $("#musicButton").innerHTML = icon("music") + (doc?.background_music ? "Muziek aan" : "Muziek uit");
+    $("#saved").innerHTML = cfg.live_preview ? previewLabel(cur()) :
+      changed ? "Opslaan…" : icon("cloud") + "Opgeslagen";
     $("[data-action=undo]").disabled = !undo.length;
     $("[data-action=redo]").disabled = !redo.length;
   }
   function flush() {
-    if (pending || !queue.length) return;
+    if (cfg.player_open || pending || !queue.length) return;
     pending = queue.shift();
     pending.revision = rev;
     if (backgroundActions.includes(pending.action)) ownJob = pending;
     send("event", pending);
   }
   const backgroundActions = ["image", "text", "search", "render", "script", "revise"];
-  const reads = ["post_covers", "post_details", "open_plan"];
+  const reads = ["post_covers", "post_details", "open_plan", "job_log"];
   const busy = () =>
     !!(pending && !["save", "poll", "refresh", ...reads].includes(pending.action)) ||
     queue.some((cmd) => !reads.includes(cmd.action));
@@ -252,6 +274,7 @@ export default function mount({ parentElement, data, setTriggerValue }) {
   }
   function dirty() {
     changed = true;
+    rendered.load("");
     status();
     clearTimeout(saveTimer);
     saveTimer = setTimeout(() => emit("save"), 480);
@@ -332,8 +355,21 @@ export default function mount({ parentElement, data, setTriggerValue }) {
   function inspector() {
     const s = cur(),
       meta = item(s);
+    if (cfg.live_preview) {
+      const fields = [
+        ["Scène", labelOf(s)],
+        ["Schermtekst", canShowText(s) && [s.kicker, s.title, s.line].filter(Boolean).join("\n")],
+        ["Voice-over", doc.voice && s.voice_mode !== "off" && s.narration],
+        ["Beeldregie", s.visual],
+      ];
+      $("#settings").innerHTML = `<div class="heading"><h2>Scène ${pad(idx + 1)}</h2>
+        <span class="fine">${seconds(s.frames)}</span></div>` +
+        fields.filter(([, value]) => value).map(([label, value]) =>
+          `<div class="liveCopy"><h3>${label}</h3><p>${esc(value)}</p></div>`).join("");
+      return;
+    }
     const hasMedia = usesMedia(s);
-    const showText = canShowText(styleOf(s));
+    const style = styleOf(s);
     const matches = Object.keys(cfg.library).filter((f) => cfg.library[f].uid === s.uid);
     const recent = matches.filter((f) => cfg.library[f].added).reverse();
     const files = [
@@ -346,19 +382,29 @@ export default function mount({ parentElement, data, setTriggerValue }) {
       ]),
     ].filter(Boolean).slice(0, 4);
     $("#settings").innerHTML = `<div class="heading"><h2>Scène ${pad(idx + 1)}</h2><div class="pair">
-      ${btn("moveUp", "", "up", "flat", "Naar voren verplaatsen")}${btn("moveDown", "", "down", "flat", "Naar achteren verplaatsen")}${btn("remove", "", "remove", "flat", "Scène verwijderen")}</div></div>
-      <div ${showText ? "" : "hidden"}>
-      <div class="field"><div class="label"><label for="title">Titel</label><small id="charT">${s.title.length}/43</small></div>
-      <input id="title" value="${esc(s.title)}" maxlength="43" placeholder="Titel van de scène"></div>
-      <div class="field"><div class="label"><label for="line">Ondertitel</label><small id="charL">${s.line.length}/80</small></div>
-      <textarea id="line" rows="2" maxlength="80" placeholder="Korte tekst op het beeld">${esc(s.line)}</textarea></div></div>
-      <div ${!hasMedia ? "hidden" : ""}>
-      <div class="subhead"><h3>Afbeelding</h3>${btn("gallery", "Alle beelden", "grid", "flat")}</div>
-      <div class="pics">${hasMedia ? files.map((f) => photoButton(f)).join("") : ""}</div>
+      ${btn("moveUp", "", "up", "flat", "Naar voren verplaatsen")}${btn("moveDown", "", "down", "flat", "Naar achteren verplaatsen")}${btn("duplicateScene", "", "copy", "flat", "Scène dupliceren")}${btn("remove", "", "remove", "flat", "Scène verwijderen")}</div></div>
+      ${desk.select("layout", "Opmaak", layouts, style.layout || "standard")}
+      <div class="field"><label for="title">Titel</label>
+      <textarea id="title" rows="1" placeholder="Titel van de scène">${esc(s.title)}</textarea></div>
+      <div class="field"><label for="line">Ondertitel</label>
+      <textarea id="line" rows="2" placeholder="Tekst op het beeld">${esc(s.line)}</textarea></div>
+      <div>
+      <div class="subhead"><h3>Beeld</h3><div class="pair">${hasMedia ? btn("clearPhoto", "", "remove", "flat", "Afbeelding loskoppelen") : ""}${btn("gallery", "Alle beelden", "grid", "flat")}</div></div>
+      <div class="field">${desk.select("shotType", "Productie", {
+        base: hasMedia ? "Afbeelding" : "Grafisch", custom: "Vrije AI-productie"
+      }, s.source === "custom" ? "custom" : "base")}</div>
+      <div class="field" id="customVisual" ${s.source === "custom" ? "" : "hidden"}>
+        <label for="visual">Beeldregie</label>
+        <textarea id="visual" rows="4" placeholder="Wat moet AI in deze scène maken?">${esc(s.visual || "")}</textarea>
+      </div>
+      ${(s.references || []).map((r, i) => `<div class="mediaRef">
+        ${icon(r.kind === "video" ? "film" : "music")}<span>${esc(r.title || r.page || r.url)}</span>
+        <button data-action="removeRef" data-index="${i}" class="flat" title="Bron loskoppelen">${icon("close")}</button></div>`).join("")}
+      <div class="pics">${files.map((f) => photoButton(f)).join("")}</div>
       <div class="actions">${btn("image", "AI-beeld", "ai", "aiBtn")}${btn("search", "Zoeken", "search")}${btn("file", "", "export", "secondary", "Foto uploaden")}</div>
       <input type="file" id="file" accept="image/png,image/jpeg,image/webp" hidden>
       </div>
-      <div class="flex" style="justify-content:space-between"><span class="flex muted">${hasMedia ? icon(meta.kind) + " " + names[meta.kind] : icon("layers") + " Grafische scène"}</span>${showText ? btn("text", "Tekst met AI", "ai", "link") : ""}</div>
+      <div class="flex" style="justify-content:space-between"><span class="flex muted">${hasMedia ? icon(meta.kind) + " " + names[meta.kind] : icon("layers") + (s.source === "custom" ? " Vrije scène" : " Grafische scène")}</span>${btn("text", "Tekst met AI", "ai", "link")}</div>
       <div class="rule"></div>
       <div ${hasMedia ? "" : "hidden"}>
       <button data-action="adjust" class="disclosure"><span class="flex">${icon("sliders")} Beweging en uitsnede</span>${icon(zoomOpen ? "up" : "down")}</button>
@@ -374,12 +420,11 @@ export default function mount({ parentElement, data, setTriggerValue }) {
         ${["focus_x", "focus_y"].map((k, j) => `<label for="${k}" style="margin-top:12px">${j ? "Verticaal" : "Horizontaal"} focuspunt</label><input id="${k}" type="range" min="0" max="100" value="${s[k]}">`).join("")}
       </div></div>
       <div class="subhead" style="margin:10px 0 0"><div class="flex">${icon("clock")} Duur</div>
-      <div class="flex">${btn("shorter", "−", "", "flat", "Scène inkorten")}<span>${seconds(s.frames)}</span>${btn("longer", "+", "", "flat", "Scène verlengen")}</div></div>
-      <div class="foot">${icon("check")} Lokaal bewerken en renderen · 0 tokens</div>`;
+      <div class="flex">${btn("shorter", "−", "", "flat", "Scène inkorten")}<input id="sceneSeconds" type="number" step="any" min="0" value="${+(s.frames / 30).toFixed(4)}" aria-label="Scèneduur in seconden">s${btn("longer", "+", "", "flat", "Scène verlengen")}</div></div>`;
     $("[data-action=moveUp]").disabled = idx === 0;
     $("[data-action=moveDown]").disabled = idx === doc.scenes.length - 1;
     $("[data-action=remove]").disabled = doc.scenes.length === 1;
-    $("[data-action=shorter]").disabled = s.frames <= 9;
+    $("[data-action=shorter]").disabled = s.frames <= 1;
   }
   function draw() {
     const p = Math.min(1, Math.max(0, ((time - offset(idx)) * 30) / cur().frames));
@@ -403,7 +448,7 @@ export default function mount({ parentElement, data, setTriggerValue }) {
       previewFrame = 0;
       if (!doc || mode !== "editor" || !root.isConnected) return;
       const thumbs = $$("#rows canvas"), clips = $$("#strip canvas");
-      const height = 152, width = Math.round(height * view.width / view.height);
+      const height = 152, width = Math.max(1, Math.round(height * view.width / view.height));
       const sample = document.createElement("canvas");
       sample.width = width;
       sample.height = height;
@@ -416,7 +461,7 @@ export default function mount({ parentElement, data, setTriggerValue }) {
         paintScene(thumb.getContext("2d"), i, 0);
         const clip = clips[i];
         if (!clip || !widths[i]) return;
-        // Repeat full frames along the time axis, sampling camera and countdown motion.
+        // Repeat full frames along the time axis, sampling the camera motion.
         clip.height = height;
         clip.width = Math.max(1, Math.min(8192, Math.round(height * widths[i] / clipHeight)));
         const strip = clip.getContext("2d");
@@ -432,12 +477,18 @@ export default function mount({ parentElement, data, setTriggerValue }) {
   new ResizeObserver(refreshPreviews).observe($("#strip"));
 
   function paintScene(ctx, index, p) {
+    if (rendered.paint(ctx, index, ctx.canvas === view ? time : null, playing)) return;
     const W = ctx.canvas.width, H = ctx.canvas.height;
     const s = doc.scenes[index],
       movement = (s.uid - 1) % 6,
       proof = images["proof" + s.uid],
-      im = proof?.background ? images["bg" + s.uid] : images[s.file],
+      im = s.file ? images[s.file] : images["bg" + s.uid],
       artwork = images["layer" + s.uid];
+    const still = proof?.still && images["still" + s.uid];
+    if (still?.naturalWidth) {
+      ctx.drawImage(still, 0, 0, W, H);
+      return;
+    }
     if (!im?.naturalWidth || (proof && !artwork?.naturalWidth)) {
       ctx.fillStyle = "#22242d";
       ctx.fillRect(0, 0, W, H);
@@ -470,19 +521,15 @@ export default function mount({ parentElement, data, setTriggerValue }) {
     ctx.drawImage(im, xx, yy, cw / z, ch / z, 0, 0, W, H);
     if (!proof) return;
     ctx.drawImage(artwork, 0, 0, W, H);
-    if (proof.counter) {
-      const label = String(Math.max(1, Math.ceil(s.frames * (1 - p) / 30)));
-      const r = .19 * Math.min(W, H);
-      ctx.save();
+    if (cfg.live_preview && !s.file && s.source !== "graphic" && artwork.width === 1) {
+      ctx.fillStyle = "#ffffffb8";
       ctx.textAlign = "center";
-      ctx.textBaseline = "middle";
-      ctx.fillStyle = "#fff";
-      ctx.font = "bold " + Math.round(Math.min(.96, 2.45 / label.length) * r) + "px Arial,sans-serif";
-      ctx.fillText(label, W / 2, H * .377);
-      ctx.restore();
+      ctx.font = "600 " + Math.min(W, H) * 0.045 + "px system-ui";
+      ctx.fillText(labelOf(s), W / 2, H / 2, W * 0.86);
     }
   }
   function pause() {
+    rendered.pause();
     playing = false;
     audio?.pause();
     $("#play").innerHTML = icon("play");
@@ -542,7 +589,22 @@ export default function mount({ parentElement, data, setTriggerValue }) {
     status();
     draw();
   }
+  function sizeCanvas() {
+    if (view.width !== doc.width) view.width = doc.width;
+    if (view.height !== doc.height) view.height = doc.height;
+    view.style.aspectRatio = view.width + "/" + view.height;
+    $("#format").textContent = desk.ratio(view.width, view.height) + " · " + view.width + " × " + view.height;
+  }
+  function dimensionsField(p) {
+    return '<div class="formrow">' + ["width", "height"].map((key, i) =>
+      `<div class="field"><label for="frame${key}">${i ? "Hoogte" : "Breedte"} in pixels</label>
+      <input id="frame${key}" type="number" step="2" min="2" value="${p[key]}"></div>`).join("") + '</div>';
+  }
+  function canvasValues() {
+    return { width: $("#framewidth").valueAsNumber, height: $("#frameheight").valueAsNumber };
+  }
   function refresh() {
+    sizeCanvas();
     pause();
     time = offset(idx);
     updateScene();
@@ -559,11 +621,12 @@ export default function mount({ parentElement, data, setTriggerValue }) {
   }
   function replace(file, which = idx) {
     const scene = doc.scenes[which];
-    if (!scene || !cfg.library[file] || !usesMedia(scene) || scene.file === file) return;
+    if (!scene || (file !== null && !cfg.library[file]) || (scene.file === file && scene.source !== "custom")) return;
     pause();
     remember();
     idx = which;
     scene.file = file;
+    scene.source = file ? cfg.library[file].kind : "graphic";
     scene.focus_x = scene.focus_y = 50;
     dirty();
     refresh();
@@ -599,12 +662,12 @@ export default function mount({ parentElement, data, setTriggerValue }) {
       );
     popup(
       files ? "Zoekresultaten" : "Alle projectbeelden",
-      `<p class="description">Kies een foto voor scène ${pad(idx + 1)}. Wisselen kost geen tokens.</p><div class="gallery">${list.map((f) => `<div>${photoButton(f)}<small>${esc(cfg.library[f].author || names[cfg.library[f].kind])}</small></div>`).join("")}</div>`,
+      `<p class="description">Kies een foto voor scène ${pad(idx + 1)}.</p><div class="gallery">${list.map((f) => `<div>${photoButton(f)}<small>${esc(cfg.library[f].author || names[cfg.library[f].kind])}</small></div>`).join("")}</div>`,
     );
   }
   function promptBox(action) {
     const s = cur(),
-      shot = cfg.shots[s.uid - 1],
+      shot = cfg.shots[s.uid - 1] || { subject: s.title },
       web = action === "search",
       text = action === "text";
     const value = web
@@ -615,110 +678,135 @@ export default function mount({ parentElement, data, setTriggerValue }) {
           ? item(s).title
           : shot.subject;
     const desc = web
-      ? "Zoek bij openbare fotobanken. Engelse zoektermen werken meestal het beste."
+      ? "Kies een foto, video of geluid voor deze scène."
       : text
         ? "Codex schrijft alleen de titel en ondertitel van deze scène. Je kunt beide daarna aanpassen."
         : "Codex maakt één foto voor deze scène en selecteert die automatisch. De huidige foto blijft in je bibliotheek.";
     popup(
-      (web ? "Online zoeken" : text ? "Tekst met AI" : "AI-beeld maken") + " · " + pad(idx + 1),
-      `<p class="description">${desc}</p><label for="prompt">${web ? "Zoekwoorden" : text ? "Onderwerp en stijl" : "Wat wil je zien?"}</label>
-       <textarea id="prompt" rows="${web ? 2 : 5}" maxlength="32000">${esc(value)}</textarea>
+      (web ? "Media zoeken" : text ? "Tekst met AI" : "AI-beeld maken") + " · " + pad(idx + 1),
+      `<p class="description">${desc}</p>
+       ${web ? '<div class="field"><label for="mediaKind">Mediatype</label><select id="mediaKind"><option value="auto">Automatisch</option><option value="photo">Foto</option><option value="video">Video</option><option value="audio">Audio</option></select></div>' : ""}
+       <label for="prompt">${web ? "Wat zoek je?" : text ? "Onderwerp en stijl" : "Wat wil je zien?"}</label>
+       <textarea id="prompt" rows="${web ? 2 : 5}">${esc(value)}</textarea>
        ${text ? "" : `<label class="flex" style="margin-top:13px"><input type="checkbox" id="again">${web ? "Opnieuw zoeken bij dezelfde zoekwoorden" : "Ook bij een identieke prompt een nieuwe variant maken"}</label>`}`,
-      `<span class="muted">${web ? "0 Codex-tokens" : "Gebruikt je Codex-abonnement"}</span>${btn("do-" + action, web ? "Zoek foto’s" : text ? "Schrijf tekst" : "Maak AI-beeld", web ? "search" : "ai", "primary")}`,
+      `<span class="muted">Gebruikt je Codex-abonnement</span>${btn("do-" + action, web ? "Zoeken" : text ? "Schrijf tekst" : "Maak AI-beeld", web ? "search" : "ai", "primary")}`,
     );
   }
-  function showPlan(plan) {
+  function showPlan(plan, selected = 0) {
     if (!plan) return;
-    const rendered = plan.copy_origin === "rendered";
-    const hybrid = plan.mode === "hybrid";
+    const locked = plan.read_only;
     const at = (frames) => tm(frames / 30, true);
-    const field = (id, label, value, max, rows = 1, locked = false) =>
+    const field = (id, label, value, rows = 2) =>
       `<div class="storyField"><label for="${id}">${label}</label>` +
-      (rows === 1
-        ? `<input id="${id}" maxlength="${max}" value="${esc(value)}">`
-        : `<textarea id="${id}" rows="${rows}" maxlength="${max}"${locked ? " readonly" : ""}>${esc(value)}</textarea>`) +
-      "</div>";
-    let cursor = 0;
-    const steps = [],
-      panes = [];
-    function step(index, badge, label, info, preview = "") {
-      steps.push(`<button data-action="storyStep" data-key="${index}" class="sceneStep"
-        aria-pressed="${index === 0}" aria-controls="storyPane${index}">
+      (locked ? `<p class="storyText">${esc(value || "—")}</p>` :
+        `<textarea id="${id}" rows="${rows}">${esc(value)}</textarea>`) + "</div>";
+    const steps = [], panes = [];
+    function step(badge, label, info, body, preview = "") {
+      const i = steps.length;
+      steps.push(`<button data-action="storyStep" data-key="${i}" class="sceneStep"
+        aria-pressed="${i === selected}" aria-controls="storyPane${i}">
         <span class="sceneIndex">${badge}</span>
-        <span class="sceneLabel"><b>${esc(label)}</b><small>${info}</small>
-        <span class="storyExcerpt" id="storyExcerpt${index}">${esc(preview)}</span></span></button>`);
+        <span class="sceneLabel"><b>${esc(label)}</b><small>${esc(info)}</small>
+        <span class="storyExcerpt" id="storyExcerpt${i}">${esc(preview)}</span></span></button>`);
+      panes.push(`<section class="storyPane" id="storyPane${i}" ${i === selected ? "" : "hidden"}>${body}</section>`);
     }
+    const sources = { custom: "Vrije AI-productie", graphic: "Grafisch", web: "Webfoto", ai: "AI-beeld" };
+    const modes = { fixed: "Aan", off: "Uit", ai: "Automatisch" };
+    let cursor = 0;
     plan.scenes.forEach((s, i) => {
       const start = cursor;
       cursor += s.frames;
-      const headline = s.name || s.role || s.subject || "Scène " + pad(i + 1);
+      const name = s.name || s.role || s.subject || "Scène " + pad(i + 1);
       const visible = canShowText(s), spoken = plan.voice && s.voice_mode !== "off";
-      const preview = (visible && s.title) || (spoken && s.narration) || (visible && s.line) || s.visual;
-      step(i, pad(i + 1), headline, at(start) + " – " + at(cursor), preview);
-      const ai = s.source === "ai";
-      const source = !ai && s.source !== "web" ? "" : `<details class="storySource">
-        <summary>${ai ? "Beeldprompt" : "Zoekwoorden voor webfoto"}${s.existing ? " · bewaard" : ""}</summary>
-        <textarea id="storySource${i}" class="shot" rows="${ai ? 4 : 2}" aria-label="${ai ? "Beeldprompt" : "Zoekwoorden"}" maxlength="32000"${s.existing || rendered ? " readonly" : ""}>${esc(ai ? s.image_prompt : s.query)}</textarea></details>`;
-      panes.push(`<section class="storyPane" id="storyPane${i}" ${i ? "hidden" : ""}>
-        <h3>${esc(s.role || headline)}</h3>
-        ${visible ? field("storyTitle" + i, "Titel in beeld", s.title, 43) +
-          field("storyLine" + i, "Tweede regel", s.line, 80) : ""}
-        ${spoken ? field("storyVoice" + i, "Voice-over", s.narration, 400, 2)
-          : plan.voice ? `<div class="storyQuiet">${icon("mute")} Geen voice-over</div>` : ""}
-        ${field("storyVisual" + i, "Beeldregie", s.visual, 4000, 3, rendered)}
-        ${source}
-      </section>`);
+      const description = s.description ?? (s.source === "ai" ? s.image_prompt : s.query) ?? "";
+      const tools = locked ? "" : `<div class="pair">
+        ${i ? btn("storyUp", "", "up", "flat", "Naar voren") : ""}
+        ${i + 1 < plan.scenes.length ? btn("storyDown", "", "down", "flat", "Naar achteren") : ""}
+        ${btn("storyCopy", "", "copy", "flat", "Dupliceren")}
+        ${plan.scenes.length > 1 ? btn("storyDelete", "", "remove", "flat", "Verwijderen") : ""}</div>`;
+      const options = locked ? "" : `<div class="formrow">
+        <div class="field"><label for="storyDuration${i}">Duur (sec.)</label>
+        <input type="number" step="any" min="0" id="storyDuration${i}" value="${+(s.frames/30).toFixed(4)}"></div>
+        ${desk.select("storyLayout"+i,"Opmaak",layouts,s.layout)}
+        ${desk.select("storyKind"+i,"Beeldbron",sources,s.source)}</div>`;
+      step(pad(i + 1), name, at(start) + " – " + at(cursor), `
+        <div class="cardline"><h3>${esc(s.role || name)}</h3>${tools}</div>
+        ${options}
+        ${field("storyVisual"+i, "Beeldregie", s.visual, 3)}
+        <div id="storyMedia${i}" ${["web", "ai"].includes(s.source) ? "" : "hidden"}>
+          ${field("storySource"+i, "Beeldopdracht" + (s.existing ? " · bewaard" : ""), description)}
+        </div>
+        ${locked ? "" : `<div class="formrow">${desk.select("storyDisplay"+i,"Schermtekst",modes,s.screen_mode)}
+          ${desk.select("storySpeech"+i,"Spraak",modes,s.voice_mode)}</div>`}
+        ${!locked || visible ? field("storyTitle"+i, "Titel in beeld", s.title) + field("storyLine"+i, "Ondertitel", s.line) : ""}
+        ${!locked || spoken ? field("storyVoice"+i, "Voice-over", s.narration, 3) : ""}`,
+        (visible && s.title) || (spoken && s.narration) || (visible && s.line) || s.visual);
     });
-    const last = plan.scenes.length;
-    step(last, icon("send"), "Publicatie", "Caption en hashtags");
-    panes.push(`<section class="storyPane" id="storyPane${last}" ${last ? "hidden" : ""}>
-      <h3>Publicatie</h3>
-      ${field("storyCaption", "Caption", plan.caption, 6000, 10)}
-      ${field("storyTags", "Hashtags", plan.hashtags, 1000, 3)}
-    </section>`);
+    const music = plan.background_music ? "Muziek aan" : "Muziek uit";
+    step(icon("music"), "Geluid en regie", music, locked
+      ? field("", "Achtergrondmuziek", plan.background_music ? plan.music_track || plan.music_prompt || "AI kiest" : "Uit") +
+        field("", "AI-regie", plan.finishing)
+      : desk.voiceField("storySpeaker", "Voice-over", plan.voice || "") + desk.musicField(plan) + dimensionsField(plan) + desk.finishingField(plan));
+    step(icon("send"), "Publicatie", "Caption en hashtags", "<h3>Publicatie</h3>" +
+      field("storyCaption", "Caption", plan.caption, 10) + field("storyTags", "Hashtags", plan.hashtags, 3));
     popup(
       "Storyboard · " + plan.title,
       `<div id="storyboard">
-        <div class="storyMeta">${esc(plan.type_name || "Vrije opbouw")} · ${at(cursor)} · ${plan.width || 1080} × ${plan.height || 1920}
+        <div class="storyMeta">${esc(plan.blueprint_name || "Vrije opbouw")} · <span id="storyTotal">${at(cursor)}</span> · ${plan.width} × ${plan.height}
+          ${locked ? "<span>Alleen lezen</span>" : btn("storyAdd", "Scène toevoegen", "plus", "flat")}
         </div>
-        <div class="storySteps" role="group" aria-label="Scènes en publicatie">${steps.join("")}</div>
+        <div class="storySteps" role="group" aria-label="Scènes en instellingen">${steps.join("")}</div>
         ${panes.join("")}
       </div>`,
-      (desk?.removeButton(plan.name) || "") +
-        (hybrid ? `<label class="storyExtra" for="extra">Extra AI-beelden <input type="number" min="0" max="16" id="extra" value="${Number(plan.extra ?? 2)}"></label>` : "") +
+      locked ? "" : desk.removeButton(plan.name) +
         btn("save_plan", "Opslaan") + btn("build", "Post in wachtrij", "plus", "primary"),
     );
     board = plan;
+    $(".storySteps [aria-pressed=true]")?.scrollIntoView({block: "nearest"});
+  }
+  function readPlan() {
+    const scenes = board.scenes.map((s, i) => {
+      const get = (key) => $("#story" + key + i).value;
+      const frames = Math.round(Number(get("Duration")) * 30);
+      return {
+        ...s, frames: frames > 0 ? frames : s.frames,
+        source: get("Kind"), layout: get("Layout"), description: get("Source"),
+        title: get("Title"), line: get("Line"), narration: get("Voice"), visual: get("Visual"),
+        voice_mode: get("Speech"), screen_mode: get("Display"),
+      };
+    });
+    return { ...board, ...canvasValues(), scenes, voice: $("#storySpeaker").value, ...desk.musicValues(),
+      finishing: $("#finishing").value, caption: $("#storyCaption").value, hashtags: $("#storyTags").value };
+  }
+  function restructurePlan(action) {
+    const plan = readPlan(), rows = plan.scenes;
+    let i = Math.min(rows.length - 1, +$(".storySteps [aria-pressed=true]").dataset.key);
+    if (action === "storyAdd") rows.splice(++i, 0, {
+      index: null, source: "custom", layout: "standard", frames: 120, screen_mode: "ai", voice_mode: "ai",
+      title: "", line: "", narration: "", visual: "",
+    });
+    if (action === "storyCopy") {
+      rows.splice(i + 1, 0, clone(rows[i]));
+      i++;
+    }
+    if (action === "storyDelete") rows.splice(i, 1);
+    if (action === "storyUp" || action === "storyDown") {
+      const [row] = rows.splice(i, 1);
+      i += action === "storyUp" ? -1 : 1;
+      rows.splice(i, 0, row);
+    }
+    showPlan(plan, Math.min(i, rows.length - 1));
   }
   function submitPlan(action) {
-    if (!board) return;
-    if (busy()) {
-      toast("Wacht even tot de vorige opdracht klaar is.");
-      return;
-    }
-    const scenes = board.scenes.map((_, i) => ({
-      title: $("#storyTitle" + i)?.value || "",
-      line: $("#storyLine" + i)?.value || "",
-      narration: $("#storyVoice" + i)?.value || "",
-      visual: $("#storyVisual" + i).value,
-      ...($("#storySource" + i) && { description: $("#storySource" + i).value }),
-    }));
-    emit(
-      action,
-      {
-        plan: board.name,
-        plan_revision: board.revision,
-        scenes,
-        caption: $("#storyCaption").value,
-        hashtags: $("#storyTags").value,
-        extra: Number($("#extra")?.value ?? board.extra ?? 0),
-      },
-      false,
-    );
+    if (!board || board.read_only) return;
+    if (busy()) return toast("Wacht even tot de vorige opdracht klaar is.");
+    const { name, revision, scenes, voice, finishing, caption, hashtags } = readPlan();
+    emit(action, { plan: name, plan_revision: revision, scenes, voice, finishing, caption, hashtags, ...canvasValues(),
+      ...desk.musicValues() }, false);
   }
   function versionLabel(v) {
     return v === "original"
-      ? "Originele Reel"
+      ? "Originele video"
       : `${v.slice(6, 8)}-${v.slice(4, 6)}-${v.slice(0, 4)} · ${v.slice(9, 11)}:${v.slice(11, 13)}:${v.slice(13, 15)}`;
   }
   function videos() {
@@ -744,6 +832,7 @@ export default function mount({ parentElement, data, setTriggerValue }) {
     let text = [doc.caption.trim(), doc.hashtags.trim().split(/\s+/).join(" ")].join("\n\n");
     const bits = [];
     if (web.length) bits.push("Foto’s bijgesneden en geanimeerd. Bronnen en licenties", ...web);
+    if (doc.background_music && cfg.music_credit) bits.push(cfg.music_credit);
     if (ai.length) bits.push("AI-beeld via Codex in scène " + ai.join(", ") + ".");
     return text + "\n\n" + bits.join("\n");
   }
@@ -760,7 +849,7 @@ export default function mount({ parentElement, data, setTriggerValue }) {
     }
     if (name === "empty") {
       $("#panel").innerHTML =
-        `<h1>Maak je eerste Reel</h1><p class="description">Begin met een prompt of ga verder met een storyboard.</p>${btn("new", "Nieuwe Reel", "plus", "primary")} ${btn("projects", "Projecten", "folder")}`;
+        `<h1>Maak je eerste video</h1><p class="description">Begin met een prompt of ga verder met een storyboard.</p>${btn("new", "Nieuwe video", "plus", "primary")} ${btn("projects", "Projecten", "folder")}`;
       return;
     }
     if (name === "speech") {
@@ -807,11 +896,37 @@ export default function mount({ parentElement, data, setTriggerValue }) {
     clearTimeout(pollTimer);
     pollTimer = setTimeout(() => {
       if (!root.isConnected) return;
-      if (pending) poll();
+      if (pending && pending.action !== "job_log") poll();
       else emit("poll", {}, false);
     }, delay);
   }
   function result(res, request) {
+    if (res.sources) {
+      const links = res.sources.map((source, i) => {
+        const url = [source.page, source.url].find((s) => /^https?:\/\//i.test(s));
+        if (!url) return "";
+        const caption = [source.author, source.license].filter(Boolean).join(" · ");
+        return `<a class="sourceResult" target="_blank" rel="noopener noreferrer" href="${esc(url)}">
+          <strong>${esc(source.title || url)}</strong><small>${esc(caption || url)}</small></a>
+          <button data-reference="${i}" class="secondary">${icon("plus")}Gebruik in scène</button>`;
+      });
+      popup(res.media_kind === "video" ? "Videobronnen" : "Audiobronnen", links.join(""));
+      $("#modal [data-reference]").forEach((button) => {
+        button.onclick = () => {
+          const index = doc.scenes.findIndex((s) => s.uid === res.uid);
+          if (index < 0) return toast("Deze scène is intussen verwijderd.", true);
+          const source = res.sources[+button.dataset.reference];
+          remember();
+          const scene = doc.scenes[index];
+          scene.references = [...(scene.references || []), { ...source, kind: res.media_kind }];
+          dirty();
+          close();
+          choose(index);
+          toast("Bron toegevoegd. AI verwerkt die bij het renderen.");
+        };
+      });
+      return;
+    }
     if (res.lines) {
       if (rev !== cfg.revision || JSON.stringify(request.draft.scenes) !== JSON.stringify(doc.scenes)) {
         popup(
@@ -824,12 +939,15 @@ export default function mount({ parentElement, data, setTriggerValue }) {
       }
       remember();
       doc.voice ||= cfg.settings.voice || defaultPiper(cfg.voices);
-      doc.scenes.forEach((s, i) => (s.narration = styleOf(s).voice_mode === "off" ? "" : res.lines[i]));
+      doc.scenes.forEach((s, i) => {
+        s.narration = res.lines[i];
+        if (s.narration) s.voice_mode = "fixed";
+      });
       dirty();
       refresh();
       toast(
         res.cached
-          ? "Bewaarde tekst hergebruikt · 0 tokens"
+          ? "Bewaarde tekst hergebruikt"
           : "Spreektekst toegevoegd. Controleer de zinnen voor het renderen.",
       );
       return;
@@ -843,18 +961,12 @@ export default function mount({ parentElement, data, setTriggerValue }) {
       return;
     }
     if (res.version) {
-      if (cfg.audio && JSON.stringify(request.draft) === JSON.stringify(doc)) {
-        audio?.pause();
-        audio = new Audio(cfg.audio);
-        audio.muted = muted;
-        waveform();
-      }
       toast(
         res.cached
           ? "Versie hergebruikt"
           : request.action === "revise"
             ? "Nieuwe versie klaar · je montage is behouden"
-            : "Reel klaar · 0 tokens",
+            : "Video klaar",
       );
       if ($("#shade").hidden) popup("Gerenderde versies", videos());
       return;
@@ -878,7 +990,7 @@ export default function mount({ parentElement, data, setTriggerValue }) {
           return;
         }
         if (res.files[0] !== now.file) replace(res.files[0], which);
-        toast(res.cached ? "Bestaand beeld hergebruikt · 0 tokens" : "Afbeelding geselecteerd");
+        toast(res.cached ? "Bestaand beeld hergebruikt" : "Afbeelding geselecteerd");
       } else {
         choose(which);
         showGallery(res.files);
@@ -886,7 +998,7 @@ export default function mount({ parentElement, data, setTriggerValue }) {
     }
     if (res.copy) {
       remember();
-      Object.assign(doc.scenes[which], res.copy);
+      Object.assign(doc.scenes[which], res.copy, {screen_mode: "fixed"});
       idx = which;
       dirty();
       refresh();
@@ -894,6 +1006,8 @@ export default function mount({ parentElement, data, setTriggerValue }) {
     }
   }
   function init() {
+    root.classList.toggle("liveMontage", !!cfg.live_preview);
+    $("#liveTools").hidden = !cfg.live_preview;
     doc = cfg.draft ? clone(cfg.draft) : null;
     idx = 0;
     time = 0;
@@ -902,7 +1016,7 @@ export default function mount({ parentElement, data, setTriggerValue }) {
     changed = false;
     previous = "";
     images = {};
-    const name = doc ? cfg.title || labelOf(cfg.defaults.scenes[0]) : "Projecten";
+    const name = doc ? cfg.title || labelOf(doc.scenes[0]) : "Projecten";
     $("#projects").innerHTML = "<span>" + esc(name) + "</span>" + icon("down");
     $("#audio").innerHTML = icon(muted ? "mute" : "audio");
     $("#render").disabled = !doc;
@@ -917,12 +1031,7 @@ export default function mount({ parentElement, data, setTriggerValue }) {
       if (!desk) panel("empty");
       return;
     }
-    view.width = cfg.settings.width || 1080;
-    view.height = cfg.settings.height || 1920;
-    view.style.aspectRatio = view.width + "/" + view.height;
-    if (desk)
-      $("#format").textContent =
-        desk.ratio(view.width, view.height) + " · " + view.width + " × " + view.height;
+    sizeCanvas();
     loadImages();
     panel("editor");
     waveform();
@@ -935,6 +1044,7 @@ export default function mount({ parentElement, data, setTriggerValue }) {
       for (const [key, src] of [
         ["bg" + uid, proof.background],
         ["layer" + uid, proof.layer],
+        ["still" + uid, proof.still],
       ]) {
         if (!src || images[key]?.src === src) continue;
         const img = new Image();
@@ -947,7 +1057,7 @@ export default function mount({ parentElement, data, setTriggerValue }) {
       }
     });
     for (const [f, v] of Object.entries(cfg.library)) {
-      if (images[f] || !v.src) continue;
+      if (images[f]?.src === v.src || !v.src) continue;
       const im = new Image();
       images[f] = im;
       im.onload = () => {
@@ -968,6 +1078,8 @@ export default function mount({ parentElement, data, setTriggerValue }) {
     if (data.workspace && (first || cfg.workspace?.project_id !== data.workspace.project_id)) {
       rememberProject(data.workspace.project_id);
     }
+    const audioChanged = !data.delta && cfg.audio !== data.audio;
+    const finished = !switched && !data.delta && cfg.live_preview && !data.live_preview;
     cfg = data.delta ? { ...cfg, ...data } : data;
     if (switched) {
       ownJob = null;
@@ -977,17 +1089,42 @@ export default function mount({ parentElement, data, setTriggerValue }) {
     lastSnapshot = cfg.project || "none";
     const reply = cfg.reply || {},
       job = cfg.job || {};
-    if (switched || first) {
+    if (switched || first || finished) {
+      const position = time, resume = playing;
       rev = cfg.revision;
       init();
-    } else if (doc && !data.delta) loadImages();
+      if (finished && doc) {
+        seek(position);
+        if (resume && time < duration()) play();
+      }
+    } else if (doc && !data.delta) {
+      loadImages();
+      if (cfg.live_preview) {
+        doc = clone(cfg.draft);
+        sizeCanvas();
+        seek(time);
+        updateScene();
+      }
+      if (audioChanged) {
+        audio?.pause();
+        audio = cfg.audio ? new Audio(cfg.audio) : null;
+        if (audio) {
+          audio.muted = muted;
+          if (playing) {
+            audio.currentTime = time;
+            audio.play().catch(() => {});
+          }
+        }
+        waveform();
+      }
+    }
     else if (!doc && !data.delta && !reply.id) desk?.home();
     if (reply.action === "request_trash") desk?.askTrash(reply.post);
     if (pending && reply.id === pending.id) {
       const command = pending;
       pending = null;
       if (reply.error && reads.includes(command.action)) {
-        if (command.action === "post_covers") desk?.reply({ action: command.action }, command);
+        if (["post_covers", "job_log"].includes(command.action)) desk?.reply(reply, command);
         else toast(reply.error, true);
       } else if (reply.error) {
         if ((command.action === "listen" || queue.some((cmd) => cmd.action === "listen")) && $("#listenArea"))
@@ -1032,11 +1169,17 @@ export default function mount({ parentElement, data, setTriggerValue }) {
         if (["metadata", "final"].includes(reply.action) && mode === "post") panel("post");
       }
     }
+    // Live log reads have their own cadence. Do not postpone the queue's next update.
+    if (reply.action === "job_log") {
+      flush();
+      return;
+    }
     desk?.refreshQueue();
+    if (cfg.live_preview) liveStatus();
     const waiting = cfg.queue?.some((j) => j.state === "pending" || j.state === "running");
     clearTimeout(pollTimer);
-    if (waiting || job.running || desk?.watching()) poll();
-    else if (!cfg.project && cfg.workspace?.trash?.length) {
+    if (!cfg.player_open && (waiting || job.running || desk?.watching())) poll();
+    else if (!cfg.player_open && !cfg.project && cfg.workspace?.trash?.length) {
       // The server owns cleanup. Refresh an idle tab just after the next expiry.
       const expiry = Math.min(...cfg.workspace.trash.map((p) => Date.parse(p.expires_at)));
       const remaining = expiry - Date.now();
@@ -1063,6 +1206,7 @@ export default function mount({ parentElement, data, setTriggerValue }) {
         else if (job.result) result(job.result, request);
       }
     }
+    if (!data.delta) rendered.load(doc && !changed ? cfg.render_preview : "", doc?.scenes);
     flush();
   }
   root.addEventListener("input", (e) => {
@@ -1070,6 +1214,8 @@ export default function mount({ parentElement, data, setTriggerValue }) {
     const story = board && /^story(Title|Line|Voice|Visual)(\d+)$/.exec(f);
     if (story) {
       const i = story[2];
+      const mode = $(story[1] === "Voice" ? "#storySpeech" + i : "#storyDisplay" + i);
+      if (mode && story[1] !== "Visual" && e.target.value) mode.value = "fixed";
       $("#storyExcerpt" + i).textContent =
         $("#storyTitle" + i)?.value || $("#storyVoice" + i)?.value || $("#storyLine" + i)?.value || $("#storyVisual" + i).value;
       return;
@@ -1079,11 +1225,13 @@ export default function mount({ parentElement, data, setTriggerValue }) {
         remember();
         previous = f;
       }
-      doc.scenes[+e.target.dataset.i].narration = e.target.value;
+      const row = doc.scenes[+e.target.dataset.i];
+      row.narration = e.target.value;
+      row.voice_mode = "fixed";
       dirty();
       return;
     }
-    if (!["title", "line", "motion", "focus_x", "focus_y", "caption", "hashtags"].includes(f)) return;
+    if (!["title", "line", "visual", "layout", "motion", "focus_x", "focus_y", "caption", "hashtags"].includes(f)) return;
     if (previous !== f + idx) {
       remember();
       previous = f + idx;
@@ -1092,9 +1240,9 @@ export default function mount({ parentElement, data, setTriggerValue }) {
       doc[f] = e.target.value;
       $(".credits").textContent = postText();
     } else {
-      cur()[f] = f.startsWith("focus") ? Number(e.target.value) : e.target.value.replace(/[\n\r]/g, " ");
+      cur()[f] = f.startsWith("focus") ? Number(e.target.value) : e.target.value;
       if (f === "title" || f === "line") {
-        $(f === "title" ? "#charT" : "#charL").textContent = cur()[f].length + "/" + e.target.maxLength;
+        cur().screen_mode = "fixed";
         if (f === "title") {
           $(".row.chosen b").textContent = labelOf(cur());
           const clip = $("#strip .chosen");
@@ -1109,12 +1257,39 @@ export default function mount({ parentElement, data, setTriggerValue }) {
   });
   root.addEventListener("change", (e) => {
     desk?.change(e);
+    if (board && !board.read_only && e.target.id.startsWith("storyKind")) {
+      $("#storyMedia" + e.target.id.slice(9)).hidden = !["web", "ai"].includes(e.target.value);
+    }
+    if (board && !board.read_only && e.target.id.startsWith("storyDuration")) {
+      let frames = 0;
+      const steps = $(".storySteps .sceneStep");
+      for (const [i, row] of readPlan().scenes.entries()) {
+        const start = frames;
+        frames += row.frames;
+        steps[i].querySelector("small").textContent = tm(start / 30, true) + " – " + tm(frames / 30, true);
+      }
+      $("#storyTotal").textContent = tm(frames / 30, true);
+      return;
+    }
+    if (e.target.id === "shotType") {
+      remember();
+      cur().source = e.target.value === "custom" ? "custom" : item(cur())?.kind || "graphic";
+      dirty();
+      refresh();
+      return;
+    }
+    if (e.target.id === "sceneSeconds") {
+      const frames = Math.round(e.target.valueAsNumber * 30);
+      if (Number.isSafeInteger(frames) && frames >= 1 && frames !== cur().frames) {
+        remember();
+        cur().frames = frames;
+        dirty();
+        refresh();
+      } else inspector();
+      return;
+    }
     if (e.target.id === "file" && e.target.files[0]) {
       const file = e.target.files[0];
-      if (file.size > 16777216) {
-        toast("Bestand groter dan 16 MB.", true);
-        return;
-      }
       const uid = cur().uid,
         reader = new FileReader();
       reader.onload = () => emit("upload", { uid, bytes: reader.result.split(",")[1] });
@@ -1124,17 +1299,26 @@ export default function mount({ parentElement, data, setTriggerValue }) {
   });
   root.addEventListener("keydown", (e) => {
     if ($("#trashConfirm").open || $("#voicePicker").open || $("#bpChange")?.open) return;
+    if (e.key === "Enter" && !e.isComposing && e.target.id === "groupName") {
+      e.preventDefault();
+      $("#modal .foot .primary")?.click();
+      return;
+    }
     if (e.key === "Escape") {
       close();
       $(".stage").classList.remove("large");
     }
     if (["INPUT", "TEXTAREA", "SELECT"].includes(e.target.tagName) || !doc) return;
-    if (e.ctrlKey && e.key === "z") {
+    if (!cfg.live_preview && e.ctrlKey && e.key === "z") {
       e.preventDefault();
       undoChange(e.shiftKey);
     }
   });
   root.addEventListener("dragstart", (e) => {
+    if (cfg.live_preview) {
+      e.preventDefault();
+      return;
+    }
     const b = e.target.closest("button[data-i]");
     if (b) {
       drag = +b.dataset.i;
@@ -1188,6 +1372,10 @@ export default function mount({ parentElement, data, setTriggerValue }) {
       panel(a);
       return;
     }
+    if (board && !board.read_only && ["storyAdd", "storyCopy", "storyDelete", "storyUp", "storyDown"].includes(a)) {
+      restructurePlan(a);
+      return;
+    }
     if (a === "storyStep") {
       const active = +b.dataset.key;
       $$("#storyboard .sceneStep").forEach((el, i) => el.setAttribute("aria-pressed", i === active));
@@ -1234,13 +1422,54 @@ export default function mount({ parentElement, data, setTriggerValue }) {
       $(".stage").classList.toggle("large");
       return;
     }
+    if (a === "music" || a === "finishing") {
+      const music = a === "music";
+      popup(music ? "Muziek" : "AI-regie", music ? desk.musicField(doc) : dimensionsField(doc) + desk.finishingField(doc),
+        btn(music ? "saveMusic" : "saveFinishing", "Toepassen", "check", "primary"));
+      return;
+    }
+    if (a === "saveMusic" || a === "saveFinishing") {
+      const values = a === "saveMusic" ? desk.musicValues() : { ...canvasValues(), finishing: $("#finishing").value.trim() };
+      if (a === "saveFinishing" && [values.width, values.height].some((n) => !(n > 0) || n % 2 !== 0))
+        return toast("Kies positieve, even pixelmaten.", true);
+      if (Object.entries(values).some(([k, v]) => v !== doc[k])) {
+        remember();
+        Object.assign(doc, values);
+        dirty();
+        refresh();
+      }
+      close();
+      return;
+    }
+    if (a === "removeRef") {
+      remember();
+      cur().references.splice(+b.dataset.index, 1);
+      dirty();
+      refresh();
+      return;
+    }
+    if (a === "clearPhoto") return replace(null);
+    if (a === "addScene" || a === "duplicateScene") {
+      pause();
+      remember();
+      const uid = doc.scenes.reduce((last, s) => Math.max(last, s.uid), cfg.shots.length) + 1;
+      const scene = a === "duplicateScene" ? clone(styleOf(cur())) : {
+        file: null, source: "graphic", title: "", line: "", narration: "", focus_x: 50, focus_y: 50,
+        frames: cur().frames, motion: "auto", layout: "standard",
+      };
+      doc.scenes.splice(++idx, 0, { ...scene, uid });
+      dirty();
+      refresh();
+      choose(idx);
+      return;
+    }
     if (a === "gallery") {
       showGallery();
       return;
     }
     if (a === "photo") {
       close();
-      if (b.dataset.file !== cur().file) replace(b.dataset.file);
+      replace(b.dataset.file);
       return;
     }
     if (a === "file") {
@@ -1262,7 +1491,7 @@ export default function mount({ parentElement, data, setTriggerValue }) {
       return;
     }
     if (a === "shorter" || a === "longer") {
-      const frames = Math.max(9, cur().frames + (a === "shorter" ? -15 : 15));
+      const frames = Math.max(1, cur().frames + (a === "shorter" ? -15 : 15));
       if (frames === cur().frames) return;
       remember();
       cur().frames = frames;
@@ -1318,20 +1547,18 @@ export default function mount({ parentElement, data, setTriggerValue }) {
         toast("Vul eerst een omschrijving in.");
         return;
       }
-      emit(a.slice(3), { uid: cur().uid, prompt, again: !!$("#again")?.checked });
+      emit(a.slice(3), {
+        uid: cur().uid, prompt, again: !!$("#again")?.checked,
+        ...(a === "do-search" && { media_kind: $("#mediaKind").value }),
+      });
       close();
       return;
     }
     if (a === "render") {
-      if (doc.voice && !doc.scenes.some((s) => s.narration?.trim())) {
-        panel("speech");
-        toast("Voeg eerst spreektekst toe of kies Geen voice-over.", true);
-        return;
-      }
       spoken?.pause();
       pause();
       emit("render");
-      toast("Lokale render aangevraagd · 0 tokens");
+      toast("Render aangevraagd");
       return;
     }
   });
