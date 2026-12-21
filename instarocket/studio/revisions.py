@@ -192,7 +192,7 @@ def _proposal(studio, original, library, answer):
     return draft, requests
 
 
-def revise(studio, version, prompt, progress, *, snapshot=None):
+def revise(studio, version, prompt, progress, *, snapshot=None, render_id=None):
     """Reuse the patch, resolved files and render for the same source and request."""
     if not isinstance(prompt, str) or not prompt.strip():
         raise ValueError("Beschrijf je wijziging.")
@@ -268,6 +268,6 @@ def revise(studio, version, prompt, progress, *, snapshot=None):
                 + "\nUse this request as context: " + prompt)
     elif draft == original:
         _finish(draft, prompt)
-    result = studio.render_copy(draft, progress, base_version=version, prompt=prompt)
+    result = studio.render_copy(draft, progress, base_version=version, prompt=prompt, render_id=render_id)
     tokens += result.get("tokens") or 0
     return {**result, "tokens": tokens, "cached": bool(result.get("cached")) and not tokens}

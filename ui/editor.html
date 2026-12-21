@@ -42,7 +42,6 @@
       >
         <span data-icon="ai"></span><span>Prompt</span>
       </button>
-      <button data-action="capture" class="secondary"><span data-icon="layers"></span>Blueprint</button>
       <button data-action="render" id="render" class="primary">
         <span data-icon="export"></span>Render video
       </button>
@@ -118,11 +117,31 @@
           </button>
         </div>
       </div>
-      <aside class="right"><div id="settings"></div></aside>
+      <aside class="right">
+        <div id="settings">
+          <div id="clipHeading"></div>
+          <div class="clipPrompt">
+            <label for="rangeBrief"><span data-icon="ai"></span>Wat wil je aanpassen?</label>
+            <div class="clipInput">
+              <textarea id="rangeBrief" rows="4"></textarea>
+              <div id="clipAttachments"></div>
+              <div class="clipActions">
+                <button data-action="clipMedia" class="flat" title="Media toevoegen" aria-label="Media toevoegen">
+                  <span data-icon="attach"></span>
+                </button>
+                <input type="file" id="file" accept="image/png,image/jpeg,image/webp" hidden>
+                <button data-action="applyRange" class="aiBtn" title="Aanpassen (Ctrl + Enter)" disabled>Aanpassen</button>
+              </div>
+            </div>
+          </div>
+          <div id="clipDetails"></div>
+        </div>
+      </aside>
       <section id="timeline">
         <div class="timehead">
           <h2><span data-icon="timeline"></span>Tijdlijn</h2>
           <span id="length"></span>
+          <span id="coverageText"></span>
           <div class="filler"></div>
           <button class="flat" data-action="finishing" title="Vrije AI-regie"><span data-icon="ai"></span>AI-regie</button>
           <button class="flat" data-action="music" id="musicButton"></button>
@@ -141,9 +160,15 @@
         <div class="tracks">
           <div class="labels"><span data-icon="film"></span><span data-icon="music"></span></div>
           <div class="timeViewport"><div class="trackbody">
-            <div id="ruler"></div>
+            <div id="ruler" title="Klik om te springen of sleep om een tijdvak aan te passen"></div>
             <div id="strip"></div>
             <canvas id="wave" height="66" width="2800"></canvas>
+            <div id="coverage" aria-hidden="true"></div>
+            <div id="shotTrack"></div>
+            <div id="rangeMark" hidden>
+              <button data-edge="a" aria-label="Begin selectie" title="Begin verplaatsen · pijltjestoetsen per frame"></button>
+              <button data-edge="b" aria-label="Einde selectie" title="Einde verplaatsen · pijltjestoetsen per frame"></button>
+            </div>
             <div id="cursor"></div>
           </div></div>
         </div>

@@ -12,7 +12,7 @@ from instarocket.storage import ROOT, digest, load, save, stamp
 from instarocket.voice.demos import voice_options
 from instarocket.voice.synthesis import script, speak
 
-from . import live
+from . import live, timeline
 from .blueprint import make_blueprint, music_settings, text
 from .audio_preview import preview
 from .editor import BASE_FILES, Studio, contact_image
@@ -124,6 +124,8 @@ def run_job(cmd, progress):
         if action in ("produce", "build"):
             return build_task(root, progress)
         studio = Studio(owner, key)
+        if action == "fragment":
+            return timeline.edit(studio, cmd, progress)
         if action == "revoice":
             from .revoice import render_voice
 
@@ -131,17 +133,18 @@ def run_job(cmd, progress):
         if action == "revise":
             from .revisions import revise
 
-            return revise(studio, cmd["version"], cmd["prompt"], progress, snapshot=cmd.get("draft"))
+            return revise(studio, cmd["version"], cmd["prompt"], progress,
+                          snapshot=cmd.get("draft"), render_id=cmd.get("preview_id"))
         if action == "render":
-            return studio.render_copy(cmd["draft"], progress)
+            return studio.render_copy(cmd["draft"], progress, render_id=cmd.get("preview_id"))
         if action == "script":
             return script(studio, cmd["draft"], cmd.get("direction", ""), progress, cmd.get("again", False))
-        if action in ("image", "search", "text"):
+        if action in ("image", "search"):
             return studio.material(action, cmd["uid"], cmd["prompt"], progress,
                                    again=cmd.get("again", False), kind=cmd.get("media_kind", "photo"))
         raise ValueError("Onbekende taak.")
     finally:
-        if action in ("plan", "produce", "build", "revise", "render", "revoice"):
+        if action in ("plan", "produce", "build", "revise", "render", "revoice", "fragment"):
             refresh_post(owner, key)
 
 
@@ -190,13 +193,13 @@ def command(cmd, jobs):
             "redesign",
             "plan",
             "produce",
+            "fragment",
             "revise",
             "build",
             "render",
             "image",
             "script",
             "search",
-            "text",
         ) and jobs.get(cmd["id"], pid):
             return {}
         if action in ("design", "redesign"):
@@ -279,6 +282,26 @@ def command(cmd, jobs):
         post = space.post(key)
         if action == "open" and post["stage"] == "plan":
             return {}
+        if action == "fragment":
+            start, end = cmd.get("start"), cmd.get("end")
+            prompt = cmd.get("prompt", "").strip()
+            attachments = cmd.get("attachments", [])
+            if not prompt or type(start) is not int or type(end) is not int or not 0 <= start < end:
+                raise ValueError("Kies een fragment en beschrijf je wijziging.")
+            if not isinstance(attachments, list) or not all(isinstance(a, dict) for a in attachments):
+                raise ValueError("Ongeldige bijlagen voor het fragment.")
+            if post["stage"] == "ready":
+                if "draft" in cmd:
+                    Studio(owner, key).store(cmd["draft"], cmd["revision"])
+            elif post["stage"] != "plan" or not jobs.busy(post=key, project_id=pid):
+                raise ValueError("Hervat eerst de productie om dit fragment aan te passen.")
+            jobs.launch({
+                "id": cmd["id"], "action": action, "project_id": pid, "project": key,
+                "title": post["title"], "preview_id": stamp(), "prompt": prompt,
+                "start": start, "end": end, "source_version": cmd.get("source_version"),
+                "attachments": attachments,
+            })
+            return {"post": key}
         if action in ("build", "save_plan"):
             if jobs.busy(post=key, project_id=pid) or post["stage"] != "plan":
                 raise ValueError("Dit storyboard is al in productie of niet beschikbaar.")
@@ -324,6 +347,7 @@ def command(cmd, jobs):
             version = cmd["version"]
             task = {
                 "action": action,
+                "preview_id": stamp(),
                 "id": cmd["id"],
                 "project_id": pid,
                 "project": key,
@@ -345,7 +369,6 @@ def command(cmd, jobs):
             "script",
             "image",
             "search",
-            "text",
             "upload",
         ):
             raise ValueError("Onbekende actie")
@@ -359,7 +382,7 @@ def command(cmd, jobs):
                 "uid": cmd["uid"],
             }
         if action != "save":
-            jobs.launch({**cmd, "title": post["title"]})
+            jobs.launch({**cmd, "title": post["title"], "preview_id": stamp() if action == "render" else None})
     return {}
 
 
@@ -432,13 +455,16 @@ def payload(
         revision = db.execute("SELECT revision FROM project").fetchone()[0]
     tick = [owner.id, revision, rows[0]["id"] if rows else None,
             [[r["id"], r["state"]] for r in running]]
-    if active and any(r["project_id"] == owner.id and r["project"] == active
-                      and r["action"] in ("build", "produce") for r in running):
-        tick.append(live.revision(owner.post_path(active)))
+    work, current = live.current(owner.post_path(active), running, owner.id) if active else (None, {})
+    if work:
+        tick.extend(live.revision(work))
     info = {"job": status, "queue": rows, "global_queue": global_queue, "tick": tick,
             "older_jobs": has_more}
     if poll and previous == tick and (not status or status["running"]):
         return {"delta": True, **info}
+    if (poll and work and previous and previous[:-1] == tick[:-1]
+            and current["action"] in ("build", "produce")):
+        return {"delta": True, **info, **live.feed(work, current)}
     overview = space.overview()
     names = [p["id"] for p in overview["posts"] if p["stage"] == "ready"]
     following = any(p["id"] == active and p["stage"] == "plan" for p in overview["posts"])
@@ -456,6 +482,9 @@ def payload(
         return data | live.snapshot(owner.post_path(selected))
     studio = Studio(owner, selected)
     draft = studio.draft()
+    if current.get("action") in ("render", "revise") and (work / "draft.json").is_file():
+        draft = load(work / "draft.json")
+        data.update(live_preview=True, live_version=work.name)
     library = studio.library()
     for filename, info in library.items():
         try:
@@ -466,12 +495,11 @@ def payload(
 
     data["proofs"] = proofs(studio, draft, library)
     original = studio.defaults()
-    movie = studio.original / "reel.mp4" if original == draft else None
+    media, soundtrack = live.montage(studio, draft, work, current)
+    data.update(media)
     snapshots = {}
     for version in studio.versions():
         saved = load(studio.version(version) / "draft.json")
-        if movie is None and saved == draft:
-            movie = studio.version(version) / "reel.mp4"
         ready = load(studio.version(version) / "ready.json")
         snapshots[version] = {
             "prompt": ready.get("prompt", ""),
@@ -485,19 +513,13 @@ def payload(
         }
     track = music.track_path(studio.original, draft)
     credit = track.with_suffix(".json") if track and not draft.get("music_track") else None
-    if movie and (
-        draft.get("finishing", studio.project.get("finishing"))
-        or any(row.get("source") == "custom" or row.get("references") for row in draft["scenes"])
-        or studio.project.get("music_direction")
-    ):
-        data["_render_movie"] = movie
     data.update(
         draft=draft,
         defaults=original,
         originalRevision=digest(original),
         revision=digest(draft),
         library=library,
-        audio=preview(studio, draft, movie),
+        audio=preview(studio, draft, soundtrack),
         music_credit=music.credit(load(credit)) if credit and credit.is_file() else "",
         title=studio.board["title"],
         shots=studio.board["scenes"],

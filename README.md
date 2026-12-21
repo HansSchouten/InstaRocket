@@ -22,9 +22,11 @@ De standaardinstelling is 1080 × 1920 en 30 seconden. Je kunt eigen afmetingen 
 
 Codex kan per scène een webfoto, een gegenereerd beeld, een grafische achtergrond of **Vrije AI-productie** kiezen. Bij een vrije scène beschrijf je in **Beeldregie** wat er moet gebeuren. Met **Vrije AI-regie** geef je aanwijzingen voor de hele montage.
 
-Klik tijdens de productie op **Montage volgen** zodra het storyboard klaar is. Je kunt afspelen en door de tijdlijn bladeren. Foto’s, schermteksten en de audiomix verschijnen zodra ze beschikbaar zijn. Bij maatwerkscènes kan Codex per scène een tussenbeeld in `preview/` zetten. Na de eindcontrole schakelt Montage automatisch over naar de bewerkbare video.
+Klik tijdens de productie op **Montage volgen** zodra het storyboard klaar is. Je kunt afspelen en door de tijdlijn bladeren. Beelden, videofragmenten en geluid verschijnen zodra de maker ze deelt. Je afspeelpositie blijft behouden. Groen boven de tijdlijn geeft beschikbare video aan, geel een stilstaand beeld en paars een fragmentwijziging. De teller toont de totale beschikbare videoduur zonder overlappingen dubbel te tellen.
 
-De worker werkt in de postmap of de map van de gekozen render. Voor maatwerk schrijft FFmpeg de basismontage naar `input.mp4`. Codex gebruikt `scenes.json` voor de regie en maakt `reel.mp4` op de definitieve locatie. Als de nabewerking mislukt, kun je via de omslag de beschikbare montage bekijken. Met **Hervatten** open je het storyboard om verder te gaan met dezelfde post. Bij een ongewijzigde montage en dezelfde mediabestanden hergebruikt de worker de basismontage.
+De worker werkt in de postmap of de map van de gekozen render. Bij volledig vrij beeldontwerp kan Codex direct met `scenes.json` en het aanwezige geluid beginnen. Een bruikbare lokale basismontage komt in `input.mp4`. De definitieve video heet `reel.mp4`. Als de productie mislukt, kun je via de omslag de beschikbare montage bekijken. Met **Hervatten** ga je verder met dezelfde post.
+
+Lokale renders delen automatisch afgeronde delen. AI kan vrij previews en shotgrenzen publiceren via `instarocket/rendering/previews.py`. De aanwijzingen staan in de productieprompt. Het bestand `preview/timeline.jsonl` verwijst naar de media in de werkmap. Een preview mag elk tijdvak beslaan. Bij overlap geldt de laatste update voor dat deel van het beeld of geluid. De editor leest de bestanden via een lokale streamingserver die alleen op 127.0.0.1 luistert.
 
 Herbruikbare code en bestanden staan in `finishing/` bij de oorspronkelijke productie en in `renders/<versie>/finishing/` bij een variant. Een volgende bewerking kan verder bouwen op het werk van de gekozen bronversie.
 
@@ -42,7 +44,9 @@ De mixer maakt achtergrondmuziek zachter tijdens spraak. Als een zin langer is d
 
 ### Montage en versies
 
-- Pas op de tijdlijn een scène aan en kies **Render video**. Via **Zoeken** kun je gericht zoeken naar foto, video of audio. Foto’s zijn direct te gebruiken. Kies bij een video of geluid **Gebruik in scène**. AI verwerkt de gekozen bron tijdens het renderen.
+- Kies links een scène of klik op een paars segment bovenaan de filmstrook voor een shot. Zodra video beschikbaar is, schat de editor ontbrekende shotgrenzen automatisch op de achtergrond. Sleep op de tijdliniaal of het audiospoor om een eigen tijdvak te selecteren. Versleep de randen of gebruik de pijltjestoetsen om ze per frame bij te stellen.
+- Beschrijf rechts je wijziging en kies **Aanpassen**. Via de paperclip kun je foto’s, video- of audiobronnen bij je prompt voegen. Voor een hele scène kun je een foto ook direct als scènebeeld instellen via het lagenicoon bij de bijlage.
+- Opdrachten tijdens een productie komen achter de lopende taak. Elk fragment krijgt een eigen map onder `tasks/`. De editor speelt het resultaat direct in je concept af. Onder **Wijzigingsgeschiedenis** kun je de wijziging terugdraaien. **Render video** maakt een nieuwe volledige versie.
 - Met **Wijzig met prompt** kies je de montage of een eerdere versie als uitgangspunt. Beschrijf de wijzigingen en kies **Variant renderen**. Controleer het resultaat onder **Versies**. Met **Kies definitief** bepaal je welke versie op de postkaart opent.
 - Controleer de nieuwe mix, overgangen en eventuele AI-nabewerking in de gerenderde MP4. De montage toont voor een ongewijzigde vrije productie de gerenderde video. Na wijzigingen zie je de bewerkbare basis met de al beschikbare audio. Controleer voor publicatie de gebruiksrechten en naamsvermelding van het materiaal.
 

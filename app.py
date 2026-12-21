@@ -5,7 +5,6 @@ from html import escape
 from math import gcd
 
 import streamlit as st
-from streamlit import runtime
 
 from instarocket.projects import project
 from instarocket.rendering.video import FPS
@@ -13,6 +12,7 @@ from instarocket.storage import ROOT, load
 from instarocket.voice.catalog import VOICES
 from instarocket.studio.dashboard import LAZY_ACTIONS, Jobs, command, payload, studio_jobs
 from instarocket.studio.editor import Studio
+from instarocket.studio.streaming import Playlist, PreviewServer
 from instarocket.studio.trash import TrashCleanup
 
 st.set_page_config(
@@ -50,23 +50,31 @@ def hub():
     return studio_jobs()
 
 
+@st.cache_resource(show_spinner=False)
+def preview_server():
+    return PreviewServer()
+
+
 def render_preview(data):
-    """Keep only the active custom render in Streamlit's media store."""
-    last, url = st.session_state.get("render_movie", (None, ""))
-    movie = data.pop("_render_movie", None)
-    if data.get("delta") and last:
-        movie = last[0]
-    if not movie or not movie.is_file():
-        st.session_state.pop("render_movie", None)
-        return ""
-    key = movie, movie.stat().st_mtime_ns
-    manager = runtime.get_instance().media_file_mgr
-    # Streamlit resets session references on each rerun. Reuse its existing bytes
-    # to renew this one reference without rereading the file or caching another copy.
-    cached = manager.read_file(url.rsplit("/", 1)[-1]) if last == key and manager.can_read_files else None
-    url = manager.add(cached.content if cached else str(movie), "video/mp4", "montage")
-    st.session_state.render_movie = key, url
-    return url
+    if data.get("delta") and "_clips" not in data:
+        return
+    movie, clips = data.pop("_render_movie", None), data.pop("_clips", [])
+    data.update(render_preview="", clips=[])
+    if not movie and not clips:
+        st.session_state.pop("playlist", None)
+        return
+    if "playlist" not in st.session_state:
+        playlist = Playlist()
+        st.session_state.playlist = playlist, preview_server().attach(playlist)
+    playlist, prefix = st.session_state.playlist
+    paths = [c["path"] for c in clips]
+    urls = playlist.update(paths + ([movie] if movie else []))
+    if movie in urls:
+        data["render_preview"] = prefix + urls[movie]
+    for clip in clips:
+        path = clip.pop("path")
+        if path in urls:
+            data["clips"].append(dict(clip, src=prefix + urls[path]))
 
 
 def post_author(project, group):
@@ -227,7 +235,7 @@ def receive():
             st.session_state.job_id = None
             st.session_state.global_queue = False
         if (
-            cmd["action"] in ("image", "text", "search", "script", "render", "revise")
+            cmd["action"] in ("image", "search", "script", "render", "revise", "fragment")
             and st.session_state.get("active") == cmd["project"]
         ):
             st.session_state.job_id = cmd["id"]
@@ -245,6 +253,7 @@ editor = st.components.v2.component(
         (ui / f).read_text(encoding="utf-8")
         for f in (
             "studio.css",
+            "clip-editor.css",
             "workspace.css",
             "scene-editor.css",
             "storyboard.css",
@@ -264,6 +273,7 @@ editor = st.components.v2.component(
             "job-log.js",
             "workspace.js",
             "render-preview.js",
+            "clip-editor.js",
             "editor.js",
         )
     ),
@@ -290,7 +300,7 @@ st.session_state.tick = data["tick"]
 if not lazy and not data["job"].get("running"):
     st.session_state.job_id = None
 data["reply"] = reply
-data["render_preview"] = render_preview(data)
+render_preview(data)
 if player:
     workspace = data["workspace"]
     post = next((p for p in workspace["posts"] if p["id"] == player[0]), None)

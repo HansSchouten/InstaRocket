@@ -6,6 +6,7 @@ from bisect import bisect_right
 from instarocket.storage import load, save
 
 from .layers import STYLE_KEYS, graphic, overlay, scene_spec
+from .previews import publish, reset
 from .video import FPS, H, W, encode, frame_cuts, run, validate_dimensions
 
 
@@ -49,7 +50,36 @@ def _transition(specs, cuts, index):
     return effect, min(10, max(1, available // 4))
 
 
-def video_chunk(log, work, scenes, cuts, indices, width, height, specs, plan):
+def _timeline(scenes, specs, cuts):
+    """Make the edit available even when no local video needs encoding."""
+    return [
+        {
+            "frame": cuts[i],
+            "uid": scene.get("uid", i + 1),
+            "frames": cuts[i + 1] - cuts[i],
+            "motion": scene.get("motion", "auto"),
+            "seconds": round(cuts[i] / FPS, 3),
+            **{key: spec[key] for key in STYLE_KEYS if key in spec},
+            "transition": _transition(specs, cuts, i)[0],
+            "title": scene["title"],
+            "line": scene["line"],
+            "source": scene["source"],
+            "visual": scene.get("visual", ""),
+            "file": scene.get("file") or (scene.get("photo") or {}).get("file"),
+        }
+        for i, (scene, spec) in enumerate(zip(scenes, specs, strict=True))
+    ]
+
+
+def _has_visual(row):
+    if row["source"] != "custom" or row["file"]:
+        return True
+    return row.get("screen_mode") != "off" and any(
+        row.get(key, "").strip() for key in ("kicker", "title", "line")
+    )
+
+
+def video_chunk(log, work, scenes, cuts, indices, width, height, specs):
     """Keep FFmpeg's input count, filter memory and command line bounded."""
     # Reuse the preceding shot as pre-roll when a dissolve crosses a batch boundary.
     # The trim at the end removes it so the overlap never changes the timeline.
@@ -62,18 +92,13 @@ def video_chunk(log, work, scenes, cuts, indices, width, height, specs, plan):
         scene = scenes[i]
         length = cuts[i + 1] - cuts[i]
         transition, incoming = _transition(specs, cuts, i)
-        overlap = _transition(specs, cuts, i + 1)[1] if i + 1 < indices.stop else 0
+        # A shot also used as pre-roll in the next batch needs identical motion here.
+        overlap = _transition(specs, cuts, i + 1)[1] if i + 1 < len(scenes) else 0
         frames = length + overlap
         layer = work / f"{i:02}.png"
-        photo = scene.get("photo") or {}
-        filename = scene.get("file", photo.get("file"))
+        filename = scene["file"]
         src = root / "assets" / filename if filename else None
-        row = scene | {
-            "uid": scene.get("uid", i + 1),
-            "frames": length,
-            "file": filename,
-        }
-        overlay(specs[i], row, width, height, src is not None).save(layer)
+        overlay(specs[i], scene, width, height, src is not None).save(layer)
         if src is None:
             src = work / f"base-{i}.png"
             graphic((width, height), specs[i].get("palette")).save(src)
@@ -94,7 +119,7 @@ def video_chunk(log, work, scenes, cuts, indices, width, height, specs, plan):
             layer,
         ]
         graph += [
-            f"[{2 * j}:v]{camera(row, frames, width, height)}[cam{i}]",
+            f"[{2 * j}:v]{camera(scene, frames, width, height)}[cam{i}]",
             f"[{2 * j + 1}:v]format=rgba[txt{i}]",
             (
                 f"[cam{i}][txt{i}]overlay=shortest=1:"
@@ -113,24 +138,6 @@ def video_chunk(log, work, scenes, cuts, indices, width, height, specs, plan):
                     f"offset={offset / FPS:.7f}"
                 )
             graph.append(f"[{prev}][v{i}]{join}[cut{i}]")
-        if cuts[i] < start_frame:
-            continue
-        plan.append(
-            {
-                "frame": cuts[i],
-                "uid": row["uid"],
-                "frames": length,
-                "motion": scene.get("motion", "auto"),
-                "seconds": round(cuts[i] / FPS, 3),
-                **{key: specs[i][key] for key in STYLE_KEYS if key in specs[i]},
-                "transition": transition,
-                "title": scene["title"],
-                "line": scene["line"],
-                "source": scene["source"],
-                "visual": scene.get("visual", ""),
-                "file": row["file"],
-            }
-        )
     video = f"v{indices.start}" if len(indices) == 1 else f"cut{indices.stop - 1}"
     total = cuts[indices.stop] - start_frame
     skip = start_frame - cuts[indices.start]
@@ -159,20 +166,23 @@ def video_chunk(log, work, scenes, cuts, indices, width, height, specs, plan):
         "-r", FPS, "-c:v", "libx264", "-threads", 6, "-crf", 17, "-preset", "veryfast",
         "-pix_fmt", "yuv420p", target, on_frame=report, timeout=max(600, 15 * total / FPS),
     )
+    # A mixed edit can contain blank timing guides. Leave those ranges open for live media.
+    for i in indices:
+        if cuts[i] >= start_frame and _has_visual(scenes[i]):
+            publish(root, target.resolve(), start=cuts[i] / FPS, duration=(cuts[i + 1] - cuts[i]) / FPS,
+                    offset=(cuts[i] - start_frame) / FPS)
     return f"file {target.name}\nduration {total / FPS:.9f}\n"
 
 
-def composition(log, work, scenes, duration, audio, width, height, specs, target):
-    root = log.root
-    cuts = frame_cuts(scenes, duration)
-    plan, parts = [], []
-    batch = 12
-    for start in range(0, len(scenes), batch):
+def composition(log, work, scenes, cuts, audio, width, height, specs, target):
+    duration = cuts[-1] / FPS
+    parts = []
+    # Show the opening promptly, then amortize encoder startup on longer edits.
+    start, batch = 0, 1
+    while start < len(scenes):
         indices = range(start, min(start + batch, len(scenes)))
-        parts.append(
-            video_chunk(log, work, scenes, cuts, indices, width, height, specs, plan)
-        )
-    save(root / "montage.json", plan)
+        parts.append(video_chunk(log, work, scenes, cuts, indices, width, height, specs))
+        start, batch = indices.stop, min(12, batch * 2)
     log.event("progress", message="Beeld en geluid samenvoegen", status="Samenvoegen")
     playlist = work / "video.ffconcat"
     playlist.write_text("".join(parts), encoding="ascii")
@@ -258,6 +268,11 @@ def render(log, project, scenes, *, post_root=None):
         s["source"] == "custom" or s.get("references") for s in scenes
     )
     video = root / "reel.mp4"
+    cuts = frame_cuts(scenes, duration)
+    plan = _timeline(scenes, specs, cuts)
+    target = video
+    if custom:
+        target = root / "input.mp4" if any(map(_has_visual, plan)) else None
     music = None
     if project.get("background_music") and not project.get("music_direction"):
         if not project.get("music"):
@@ -265,30 +280,35 @@ def render(log, project, scenes, *, post_root=None):
         music = (post_root / project["music"]).resolve()
         if not music.is_relative_to(post_root) or not music.is_file():
             raise ValueError("Het muziekbestand ontbreekt in de map van deze post.")
+    spoken = project.get("voice") and any(s.get("narration", "").strip() for s in scenes)
+    audio = work / "voice-mix.wav" if spoken else music
     reuse = False
     if custom:
         from .finish import base_signature, finish
 
         saved = work / "base.json"
-        reuse = saved.is_file() and load(saved) == base_signature(root, post_root, project, scenes)
+        reuse = saved.is_file() and load(saved) == base_signature(root, post_root, project, scenes, target, audio)
     if reuse:
-        log.event("progress", message="Basismontage hergebruikt", status="Basismontage")
+        log.event("progress", message="Tijdlijn hergebruikt", status="Hervatten")
     else:
-        audio = music
-        if project.get("voice") and any(s.get("narration", "").strip() for s in scenes):
+        reset(root)
+        save(root / "montage.json", plan)
+        log.event("music", file=music.name if music else None)
+        if spoken:
             from instarocket.voice.synthesis import mix_voiceover
 
             audio = mix_voiceover(
                 log, project, scenes, music, work, cache=post_root / "voiceovers"
             )
-        with log.track("Camerabewegingen, typografie en MP4", status=f"Renderen (0/{len(scenes)})"):
-            log.event("music", file=music.name if music else None)
-            target = root / "input.mp4" if custom else video
-            composition(log, work, scenes, duration, audio, width, height, specs, target)
+            publish(root, audio.resolve(), duration=duration)
+        if target:
+            with log.track("Camerabewegingen, typografie en MP4", status=f"Renderen (0/{len(scenes)})"):
+                local = [row | entry for row, entry in zip(scenes, plan, strict=True)]
+                composition(log, work, local, cuts, audio, width, height, specs, target)
     metadata = None
     if custom:
         with log.track("AI bouwt de video", ai=True, status="AI-productie"):
-            metadata = finish(log, project, scenes, post_root=post_root)
+            metadata = finish(log, project, scenes, target, audio, post_root=post_root)
     with log.track("Controle van beeld, geluid en cover", status="Eindcontrole"):
         metadata = metadata or verify(video, duration, width, height)
         first = scenes[0].get("frames", duration * FPS / len(scenes)) / FPS

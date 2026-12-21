@@ -45,6 +45,7 @@ export default function mount({ parentElement, data, setTriggerValue }) {
   const $ = (s) => root.querySelector(s),
     $$ = (s) => [...root.querySelectorAll(s)];
   const paths = {
+    attach: "M20 11 11 20a6 6 0 0 1-8-8l9-9a4 4 0 1 1 6 6l-9 9a2 2 0 0 1-3-3l8-8",
     pen: "M14 5l5 5m-15 5L16 3q1-1 2 0l3 3q1 1 0 2L9 20l-6 1z",
     mic: "M9 5a3 3 0 016 0v6a3 3 0 01-6 0zM5 10v1a7 7 0 0014 0v-1M12 18v4M9 22h6",
     layers: "M2 7l10-5 10 5-10 5zM2 12l10 5 10-5M2 17l10 5 10-5",
@@ -134,9 +135,8 @@ export default function mount({ parentElement, data, setTriggerValue }) {
     audio = null,
     rev,
     changed = false,
-    zoomOpen = false,
     previous = "";
-  let lastSnapshot = "",
+  let lastSnapshot = "", animation = 0,
     clock = 0;
   const cur = () => doc.scenes[idx],
     item = (s) => s.file ? cfg.library[s.file] : null;
@@ -147,13 +147,16 @@ export default function mount({ parentElement, data, setTriggerValue }) {
   const canShowText = (spec) => spec.screen_mode !== "off";
   const labelOf = (s) => (canShowText(styleOf(s)) && s.title) || styleOf(s).name || "Zonder titel";
   function previewLabel(s) {
+    const active = cfg.clips?.findLast(c => c.kind !== "audio" && c.start <= time && time < c.end);
+    if (active?.base) return "Vorige render";
+    if (active) return active.kind === "video" ? "Videovoorbeeld" : "Tussenbeeld";
     if (images["proof" + s.uid]?.still) return "AI-tussenbeeld";
     if (s.file) return s.choice ? "Gekozen beeld" : "Voorlopig beeld";
     return s.source === "graphic" ? "Grafische scène" : "Beeld ontbreekt nog";
   }
   function liveStatus() {
     const job = cfg.queue.find((j) => j.project_id === cfg.workspace.project_id &&
-      j.project === cfg.project && ["produce", "build"].includes(j.action));
+      j.project === cfg.project && ["produce", "build", "revise", "render"].includes(j.action));
     const phase = $("#livePhase"), log = $("#liveTools button");
     phase.textContent = job?.state === "running" ? job.message || "Bezig"
       : job?.state === "pending" ? "In wachtrij"
@@ -167,6 +170,24 @@ export default function mount({ parentElement, data, setTriggerValue }) {
   const view = $("#canvas"),
     ctx = view.getContext("2d");
   const rendered = createRenderPreview(draw, refreshPreviews);
+  const selection = createClipEditor({
+    $, icon, esc, btn, tm, pad, seconds, emit, pause, seek, toast, setPhoto, rendered,
+    current: () => {
+      const start = Math.round(offset(idx) * 30);
+      return { cfg, idx, scene: cur(), scenes: doc.scenes,
+        time, start, end: start + cur().frames, total: duration() };
+    },
+    remove(id) {
+      remember();
+      for (const scene of doc.scenes) {
+        if (!scene.fragments) continue;
+        scene.fragments = scene.fragments.filter(ref => ref.id !== id);
+        if (!scene.fragments.length) delete scene.fragments;
+      }
+      dirty();
+      refresh();
+    },
+  });
   function toast(msg, bad = false, undoPost = "") {
     const t = $("#toast");
     t.hidden = false;
@@ -194,7 +215,7 @@ export default function mount({ parentElement, data, setTriggerValue }) {
     if (backgroundActions.includes(pending.action)) ownJob = pending;
     send("event", pending);
   }
-  const backgroundActions = ["image", "text", "search", "render", "script", "revise"];
+  const backgroundActions = ["image", "search", "render", "script", "revise", "fragment"];
   const reads = ["post_covers", "post_details", "open_plan", "job_log"];
   const busy = () =>
     !!(pending && !["save", "poll", "refresh", ...reads].includes(pending.action)) ||
@@ -231,7 +252,7 @@ export default function mount({ parentElement, data, setTriggerValue }) {
           doc,
           busy: busy(),
         }),
-        open: (project) => navigate("open", { project }),
+        open: (project, startFrame) => navigate("open", { project, startFrame }),
         setVoice: (voice) => {
           if ((doc.voice || "") === voice) return;
           remember();
@@ -274,7 +295,7 @@ export default function mount({ parentElement, data, setTriggerValue }) {
   }
   function dirty() {
     changed = true;
-    rendered.load("");
+    refreshPreviews();
     status();
     clearTimeout(saveTimer);
     saveTimer = setTimeout(() => emit("save"), 480);
@@ -289,12 +310,6 @@ export default function mount({ parentElement, data, setTriggerValue }) {
     previous = "";
     dirty();
     refresh();
-  }
-  function photoButton(file, index = idx) {
-    const im = cfg.library[file],
-      title = im.title || names[im.kind] || file,
-      yes = file === doc.scenes[index].file;
-    return `<button title="${esc(title.slice(0, 100))}" class="photo ${yes ? "chosen" : ""}" data-action="photo" data-file="${esc(file)}" aria-pressed="${yes}"><img src="${im.src}" alt="${esc(title.slice(0, 80))}">${yes ? '<span class="tick">' + icon("check") + "</span>" : ""}</button>`;
   }
   function rows() {
     $("#count").textContent = doc.scenes.length;
@@ -322,6 +337,7 @@ export default function mount({ parentElement, data, setTriggerValue }) {
           `<button draggable="true" class="${idx === i ? "chosen" : ""}" data-action="scene" data-i="${i}" style="flex:${s.frames}" title="${esc(labelOf(s))}"><canvas aria-hidden="true"></canvas><span>${pad(i + 1)} &nbsp; ${esc(labelOf(s))}</span></button>`,
       )
       .join("");
+    selection.bars();
     refreshPreviews();
   }
   async function waveform() {
@@ -352,81 +368,67 @@ export default function mount({ parentElement, data, setTriggerValue }) {
       c.fillRect(0, 32, wave.width, 2);
     }
   }
+  function sceneMedia(s) {
+    const photo = item(s);
+    const refs = (s.references || []).map((r, i) => {
+      const url = [r.page, r.url].find(link => /^https?:\/\//i.test(link));
+      const title = esc(r.title || url);
+      return `<div class="mediaRef">${icon(r.kind === "video" ? "film" : "music")}
+        <span>${url ? `<a target="_blank" rel="noopener noreferrer" href="${esc(url)}">${title}</a>` : title}</span>
+        ${cfg.live_preview ? "" : `<button data-action="removeRef" data-index="${i}" class="flat" title="Bron loskoppelen">${icon("close")}</button>`}</div>`;
+    });
+    if (photo) refs.unshift(`<div class="mediaRef"><img src="${esc(photo.src)}" alt="">
+      <span>${esc(photo.title || photo.author || names[photo.kind] || s.file)}</span>
+      ${cfg.live_preview ? "" : btn("clearPhoto", "", "close", "flat", "Afbeelding loskoppelen")}</div>`);
+    const controls = photo && !cfg.live_preview ?
+      `<label for="motion">Camerabeweging</label>
+      <select id="motion">${Object.entries({ auto: "Automatisch", in: "Inzoomen", out: "Uitzoomen", still: "Stilstaand" })
+        .map(([v, t]) => `<option value="${v}" ${v === s.motion ? "selected" : ""}>${t}</option>`).join("")}</select>
+      ${["focus_x", "focus_y"].map((k, j) => `<label for="${k}">${j ? "Verticaal" : "Horizontaal"} focuspunt</label>
+        <input id="${k}" type="range" min="0" max="100" value="${s[k]}">`).join("")}` : "";
+    return refs.join("") + controls;
+  }
   function inspector() {
-    const s = cur(),
-      meta = item(s);
-    if (cfg.live_preview) {
-      const fields = [
-        ["Scène", labelOf(s)],
-        ["Schermtekst", canShowText(s) && [s.kicker, s.title, s.line].filter(Boolean).join("\n")],
-        ["Voice-over", doc.voice && s.voice_mode !== "off" && s.narration],
-        ["Beeldregie", s.visual],
-      ];
-      $("#settings").innerHTML = `<div class="heading"><h2>Scène ${pad(idx + 1)}</h2>
-        <span class="fine">${seconds(s.frames)}</span></div>` +
-        fields.filter(([, value]) => value).map(([label, value]) =>
-          `<div class="liveCopy"><h3>${label}</h3><p>${esc(value)}</p></div>`).join("");
-      return;
-    }
-    const hasMedia = usesMedia(s);
-    const style = styleOf(s);
-    const matches = Object.keys(cfg.library).filter((f) => cfg.library[f].uid === s.uid);
-    const recent = matches.filter((f) => cfg.library[f].added).reverse();
-    const files = [
-      ...new Set([
-        s.file,
-        ...recent,
-        ...matches,
-        ...doc.scenes.map((x) => x.file),
-        ...Object.keys(cfg.library),
-      ]),
-    ].filter(Boolean).slice(0, 4);
-    $("#settings").innerHTML = `<div class="heading"><h2>Scène ${pad(idx + 1)}</h2><div class="pair">
-      ${btn("moveUp", "", "up", "flat", "Naar voren verplaatsen")}${btn("moveDown", "", "down", "flat", "Naar achteren verplaatsen")}${btn("duplicateScene", "", "copy", "flat", "Scène dupliceren")}${btn("remove", "", "remove", "flat", "Scène verwijderen")}</div></div>
-      ${desk.select("layout", "Opmaak", layouts, style.layout || "standard")}
-      <div class="field"><label for="title">Titel</label>
-      <textarea id="title" rows="1" placeholder="Titel van de scène">${esc(s.title)}</textarea></div>
-      <div class="field"><label for="line">Ondertitel</label>
-      <textarea id="line" rows="2" placeholder="Tekst op het beeld">${esc(s.line)}</textarea></div>
-      <div>
-      <div class="subhead"><h3>Beeld</h3><div class="pair">${hasMedia ? btn("clearPhoto", "", "remove", "flat", "Afbeelding loskoppelen") : ""}${btn("gallery", "Alle beelden", "grid", "flat")}</div></div>
-      <div class="field">${desk.select("shotType", "Productie", {
-        base: hasMedia ? "Afbeelding" : "Grafisch", custom: "Vrije AI-productie"
-      }, s.source === "custom" ? "custom" : "base")}</div>
-      <div class="field" id="customVisual" ${s.source === "custom" ? "" : "hidden"}>
-        <label for="visual">Beeldregie</label>
-        <textarea id="visual" rows="4" placeholder="Wat moet AI in deze scène maken?">${esc(s.visual || "")}</textarea>
-      </div>
-      ${(s.references || []).map((r, i) => `<div class="mediaRef">
-        ${icon(r.kind === "video" ? "film" : "music")}<span>${esc(r.title || r.page || r.url)}</span>
-        <button data-action="removeRef" data-index="${i}" class="flat" title="Bron loskoppelen">${icon("close")}</button></div>`).join("")}
-      <div class="pics">${files.map((f) => photoButton(f)).join("")}</div>
-      <div class="actions">${btn("image", "AI-beeld", "ai", "aiBtn")}${btn("search", "Zoeken", "search")}${btn("file", "", "export", "secondary", "Foto uploaden")}</div>
-      <input type="file" id="file" accept="image/png,image/jpeg,image/webp" hidden>
-      </div>
-      <div class="flex" style="justify-content:space-between"><span class="flex muted">${hasMedia ? icon(meta.kind) + " " + names[meta.kind] : icon("layers") + (s.source === "custom" ? " Vrije scène" : " Grafische scène")}</span>${btn("text", "Tekst met AI", "ai", "link")}</div>
-      <div class="rule"></div>
-      <div ${hasMedia ? "" : "hidden"}>
-      <button data-action="adjust" class="disclosure"><span class="flex">${icon("sliders")} Beweging en uitsnede</span>${icon(zoomOpen ? "up" : "down")}</button>
-      <div ${zoomOpen ? "" : "hidden"} style="margin:12px 0 16px">
-        <select id="motion" aria-label="Camerabeweging">${Object.entries({
-          auto: "Automatisch",
-          in: "Inzoomen",
-          out: "Uitzoomen",
-          still: "Stilstaand",
-        })
-          .map(([v, t]) => `<option value="${v}" ${v === s.motion ? "selected" : ""}>${t}</option>`)
-          .join("")}</select>
-        ${["focus_x", "focus_y"].map((k, j) => `<label for="${k}" style="margin-top:12px">${j ? "Verticaal" : "Horizontaal"} focuspunt</label><input id="${k}" type="range" min="0" max="100" value="${s[k]}">`).join("")}
-      </div></div>
-      <div class="subhead" style="margin:10px 0 0"><div class="flex">${icon("clock")} Duur</div>
-      <div class="flex">${btn("shorter", "−", "", "flat", "Scène inkorten")}<input id="sceneSeconds" type="number" step="any" min="0" value="${+(s.frames / 30).toFixed(4)}" aria-label="Scèneduur in seconden">s${btn("longer", "+", "", "flat", "Scène verlengen")}</div></div>`;
-    $("[data-action=moveUp]").disabled = idx === 0;
-    $("[data-action=moveDown]").disabled = idx === doc.scenes.length - 1;
-    $("[data-action=remove]").disabled = doc.scenes.length === 1;
-    $("[data-action=shorter]").disabled = s.frames <= 1;
+    selection.render();
+    const s = cur(), readOnly = cfg.live_preview;
+    const voice = doc.voice && s.voice_mode !== "off" && s.narration;
+    const shot = cfg.shots?.[s.uid - 1];
+    const original = cfg.defaults?.scenes.find(row => row.uid === s.uid);
+    const instructions = [...new Set([shot?.role, shot?.visual || original?.visual || s.visual,
+      shot?.image_prompt || shot?.query].filter(Boolean))];
+    const ids = [...new Set((s.fragments || []).map(r => r.id))].reverse();
+    const edits = ids.map(id => {
+      const clip = cfg.clips?.find(c => c.fragment === id && c.kind === "video");
+      if (!clip) return "";
+      return `<div class="clipEdit"><button class="flat" data-action="jumpEdit" data-at="${clip.start}">
+        ${icon("play")}<span>${esc(clip.label || "Fragment")}<small>${tm(clip.start,true)} – ${tm(clip.end,true)}</small></span></button>
+        ${readOnly ? "" : `<button class="flat" title="Wijziging terugdraaien" aria-label="Wijziging terugdraaien"
+          data-action="removeEdit" data-key="${esc(id)}">${icon("undo")}</button>`}</div>`;
+    }).join("");
+    const details = $("#clipDetails");
+    const open = new Set($$("#clipDetails details[open]").map(el => el.id));
+    const section = (id, label, content) => content ?
+      `<details id="${id}" ${open.has(id) ? "open" : ""}><summary>${icon("right")}${label}</summary>
+        <div class="clipBody">${content}</div></details>` : "";
+    details.innerHTML =
+      section("clipVoice", "Voice-over", (voice ? `<p>${esc(voice)}</p>` : "") +
+        (readOnly ? "" : btn("editNarration", voice ? "Spreektekst bewerken" : "Voice-over instellen", "mic", "link"))) +
+      section("clipSources", "Gebruikte media", sceneMedia(s)) +
+      section("clipNotes", "Oorspronkelijke instructies", instructions.map(t => `<p>${esc(t)}</p>`).join("")) +
+      section("clipHistory", "Wijzigingsgeschiedenis", edits);
   }
   function draw() {
+    if (!doc || !root.isConnected) return;
+    if (cfg.live_preview) {
+      const label = previewLabel(cur());
+      if ($("#saved").textContent !== label) $("#saved").textContent = label;
+    }
+    const replacement = rendered.syncAudio(time, playing, muted);
+    if (audio) {
+      audio.muted = muted || replacement;
+      if (playing && !audio.seeking && Math.abs(audio.currentTime - time) > 0.18)
+        audio.currentTime = time;
+    }
     const p = Math.min(1, Math.max(0, ((time - offset(idx)) * 30) / cur().frames));
     $("#now").textContent = tm(time, duration() < 1 || time === duration());
     const fraction = time / duration();
@@ -477,13 +479,18 @@ export default function mount({ parentElement, data, setTriggerValue }) {
   new ResizeObserver(refreshPreviews).observe($("#strip"));
 
   function paintScene(ctx, index, p) {
-    if (rendered.paint(ctx, index, ctx.canvas === view ? time : null, playing)) return;
     const W = ctx.canvas.width, H = ctx.canvas.height;
     const s = doc.scenes[index],
       movement = (s.uid - 1) % 6,
       proof = images["proof" + s.uid],
       im = s.file ? images[s.file] : images["bg" + s.uid],
       artwork = images["layer" + s.uid];
+    const main = ctx.canvas === view;
+    const clip = rendered.paint(ctx, s, p, main, playing);
+    if (clip) {
+      if (clip.overlay && artwork?.naturalWidth) ctx.drawImage(artwork, 0, 0, W, H);
+      return;
+    }
     const still = proof?.still && images["still" + s.uid];
     if (still?.naturalWidth) {
       ctx.drawImage(still, 0, 0, W, H);
@@ -529,6 +536,7 @@ export default function mount({ parentElement, data, setTriggerValue }) {
     }
   }
   function pause() {
+    cancelAnimationFrame(animation);
     rendered.pause();
     playing = false;
     audio?.pause();
@@ -558,7 +566,7 @@ export default function mount({ parentElement, data, setTriggerValue }) {
       pause();
       return;
     }
-    requestAnimationFrame(tick);
+    animation = requestAnimationFrame(tick);
   }
   function play() {
     if (playing) {
@@ -570,6 +578,7 @@ export default function mount({ parentElement, data, setTriggerValue }) {
     clock = performance.now() - time * 1000;
     if (audio) {
       audio.currentTime = time;
+      audio.muted = muted || rendered.syncAudio(time, true, muted);
       audio.play().catch(() => {});
     }
     $("#play").innerHTML = icon("pause");
@@ -612,6 +621,7 @@ export default function mount({ parentElement, data, setTriggerValue }) {
   }
   function choose(i) {
     pause();
+    selection.clearRange();
     previous = "";
     idx = Math.max(0, Math.min(doc.scenes.length - 1, i));
     time = offset(idx);
@@ -619,15 +629,13 @@ export default function mount({ parentElement, data, setTriggerValue }) {
     $(".row.chosen")?.scrollIntoView({ block: "nearest" });
     $(".right").scrollTop = 0;
   }
-  function replace(file, which = idx) {
-    const scene = doc.scenes[which];
-    if (!scene || (file !== null && !cfg.library[file]) || (scene.file === file && scene.source !== "custom")) return;
-    pause();
+  function setPhoto(file) {
     remember();
-    idx = which;
-    scene.file = file;
-    scene.source = file ? cfg.library[file].kind : "graphic";
-    scene.focus_x = scene.focus_y = 50;
+    const s = cur();
+    s.file = file;
+    if (file) s.source = cfg.library[file].kind;
+    else if (s.source !== "custom") s.source = "graphic";
+    s.focus_x = s.focus_y = 50;
     dirty();
     refresh();
   }
@@ -639,12 +647,14 @@ export default function mount({ parentElement, data, setTriggerValue }) {
     dirty();
     refresh();
   }
-  function popup(title, body, foot = "") {
+  function popup(title, body, foot = "", help = "") {
     pause();
     board = null;
     $("#shade").hidden = false;
+    const info = help ? `<button class="pageInfo" popovertarget="modalHelp" aria-label="Uitleg over ${esc(title)}">${icon("info")}</button>` : "";
     $("#modal").innerHTML =
-      `<div class="heading"><h2>${esc(title)}</h2>${btn("close", "", "close", "flat", "Sluiten")}</div>${body}${foot ? '<div class="foot">' + foot + "</div>" : ""}`;
+      `<div class="heading"><h2>${esc(title)}${info}</h2>${btn("close", "", "close", "flat", "Sluiten")}</div>
+       ${help ? `<div id="modalHelp" popover>${esc(help)}</div>` : ""}${body}${foot ? '<div class="foot">' + foot + "</div>" : ""}`;
     $("#modal").scrollTop = 0;
   }
   function close() {
@@ -654,42 +664,29 @@ export default function mount({ parentElement, data, setTriggerValue }) {
     $("#shade").hidden = true;
     $("#modal").innerHTML = "";
   }
-  function showGallery(files) {
-    const list =
-      files ||
-      [...Object.keys(cfg.library)].sort(
-        (a, b) => Number(cfg.library[b].uid === cur().uid) - Number(cfg.library[a].uid === cur().uid),
-      );
-    popup(
-      files ? "Zoekresultaten" : "Alle projectbeelden",
-      `<p class="description">Kies een foto voor scène ${pad(idx + 1)}.</p><div class="gallery">${list.map((f) => `<div>${photoButton(f)}<small>${esc(cfg.library[f].author || names[cfg.library[f].kind])}</small></div>`).join("")}</div>`,
-    );
+  function showGallery(files, uid = selection.uid()) {
+    const list = files || Object.keys(cfg.library).sort((a,b) =>
+      Number(cfg.library[b].uid === uid) - Number(cfg.library[a].uid === uid));
+    const tools = files ? "" : `<div class="mediaActions">
+      ${btn("file", "Foto uploaden", "export") + btn("search", "Zoeken", "search") + btn("image", "AI-beeld", "ai", "aiBtn")}</div>`;
+    popup(files ? "Zoekresultaten" : "Media toevoegen", tools +
+      (list.length ? `<div class="gallery">${list.map(f => {
+        const im = cfg.library[f], label = im.title || names[im.kind] || f;
+        return `<div><button class="photo" data-action="photo" data-uid="${uid}" data-file="${esc(f)}"
+          title="${esc(label)}"><img src="${esc(im.src)}" alt="${esc(label)}"></button>
+          <small>${esc(im.author || label)}</small></div>`;
+      }).join("")}</div>` : ""));
   }
   function promptBox(action) {
-    const s = cur(),
-      shot = cfg.shots[s.uid - 1] || { subject: s.title },
-      web = action === "search",
-      text = action === "text";
-    const value = web
-      ? shot.query || s.title
-      : text
-        ? s.title + " — " + s.line + " · " + shot.subject
-        : item(s)?.added && item(s).kind === "ai"
-          ? item(s).title
-          : shot.subject;
-    const desc = web
-      ? "Kies een foto, video of geluid voor deze scène."
-      : text
-        ? "Codex schrijft alleen de titel en ondertitel van deze scène. Je kunt beide daarna aanpassen."
-        : "Codex maakt één foto voor deze scène en selecteert die automatisch. De huidige foto blijft in je bibliotheek.";
+    const s = doc.scenes.find(row => row.uid === selection.uid()), shot = cfg.shots[s.uid - 1] || {}, web = action === "search";
+    const value = (web ? shot.query : shot.image_prompt) || shot.subject || s.title;
     popup(
-      (web ? "Media zoeken" : text ? "Tekst met AI" : "AI-beeld maken") + " · " + pad(idx + 1),
-      `<p class="description">${desc}</p>
-       ${web ? '<div class="field"><label for="mediaKind">Mediatype</label><select id="mediaKind"><option value="auto">Automatisch</option><option value="photo">Foto</option><option value="video">Video</option><option value="audio">Audio</option></select></div>' : ""}
-       <label for="prompt">${web ? "Wat zoek je?" : text ? "Onderwerp en stijl" : "Wat wil je zien?"}</label>
+      web ? "Media zoeken" : "AI-beeld maken",
+      `${web ? '<div class="field"><label for="mediaKind">Mediatype</label><select id="mediaKind"><option value="auto">Automatisch</option><option value="photo">Foto</option><option value="video">Video</option><option value="audio">Audio</option></select></div>' : ""}
+       <label for="prompt">${web ? "Wat zoek je?" : "Wat wil je zien?"}</label>
        <textarea id="prompt" rows="${web ? 2 : 5}">${esc(value)}</textarea>
-       ${text ? "" : `<label class="flex" style="margin-top:13px"><input type="checkbox" id="again">${web ? "Opnieuw zoeken bij dezelfde zoekwoorden" : "Ook bij een identieke prompt een nieuwe variant maken"}</label>`}`,
-      `<span class="muted">Gebruikt je Codex-abonnement</span>${btn("do-" + action, web ? "Zoeken" : text ? "Schrijf tekst" : "Maak AI-beeld", web ? "search" : "ai", "primary")}`,
+       <label class="flex" style="margin-top:13px"><input type="checkbox" id="again">${web ? "Opnieuw zoeken bij dezelfde zoekwoorden" : "Ook bij een identieke prompt een nieuwe variant maken"}</label>`,
+      btn("do-" + action, web ? "Zoeken" : "Maak AI-beeld", web ? "search" : "ai", "primary"),
     );
   }
   function showPlan(plan, selected = 0) {
@@ -901,6 +898,10 @@ export default function mount({ parentElement, data, setTriggerValue }) {
     }, delay);
   }
   function result(res, request) {
+    if (res.fragment) {
+      toast("Fragment toegevoegd aan de montage");
+      return;
+    }
     if (res.sources) {
       const links = res.sources.map((source, i) => {
         const url = [source.page, source.url].find((s) => /^https?:\/\//i.test(s));
@@ -908,21 +909,14 @@ export default function mount({ parentElement, data, setTriggerValue }) {
         const caption = [source.author, source.license].filter(Boolean).join(" · ");
         return `<a class="sourceResult" target="_blank" rel="noopener noreferrer" href="${esc(url)}">
           <strong>${esc(source.title || url)}</strong><small>${esc(caption || url)}</small></a>
-          <button data-reference="${i}" class="secondary">${icon("plus")}Gebruik in scène</button>`;
+          <button data-reference="${i}" class="secondary">${icon("plus")}Bij prompt voegen</button>`;
       });
       popup(res.media_kind === "video" ? "Videobronnen" : "Audiobronnen", links.join(""));
-      $("#modal [data-reference]").forEach((button) => {
+      $$("#modal [data-reference]").forEach((button) => {
         button.onclick = () => {
-          const index = doc.scenes.findIndex((s) => s.uid === res.uid);
-          if (index < 0) return toast("Deze scène is intussen verwijderd.", true);
-          const source = res.sources[+button.dataset.reference];
-          remember();
-          const scene = doc.scenes[index];
-          scene.references = [...(scene.references || []), { ...source, kind: res.media_kind }];
-          dirty();
+          if (!doc.scenes.some(s => s.uid === res.uid)) return toast("Deze scène is intussen verwijderd.", true);
           close();
-          choose(index);
-          toast("Bron toegevoegd. AI verwerkt die bij het renderen.");
+          selection.attach({ ...res.sources[+button.dataset.reference], kind: res.media_kind }, res.uid);
         };
       });
       return;
@@ -971,41 +965,14 @@ export default function mount({ parentElement, data, setTriggerValue }) {
       if ($("#shade").hidden) popup("Gerenderde versies", videos());
       return;
     }
-    const which = doc?.scenes.findIndex((s) => s.uid === res.uid);
-    if (which === undefined || which < 0) return;
-    const before = request.draft?.scenes.find((s) => s.uid === res.uid);
-    const now = doc.scenes[which];
-    if (res.copy && (rev !== cfg.revision || before.title !== now.title || before.line !== now.line)) {
-      popup(
-        "Tekstvoorstel",
-        `<p class="description">Deze scène is intussen gewijzigd. Je eigen tekst blijft staan.</p>
-        <pre>${esc(res.copy.title)}\n${esc(res.copy.line)}</pre>`,
-      );
-      return;
-    }
-    if (res.files) {
+    if (res.files && doc?.scenes.some(s => s.uid === res.uid)) {
       if (res.files.length === 1 && res.action !== "search") {
-        if (rev !== cfg.revision || ["file", "focus_x", "focus_y"].some((k) => before[k] !== now[k])) {
-          toast("Je hebt intussen iets gewijzigd. Het nieuwe beeld staat bij Alle beelden.");
-          return;
-        }
-        if (res.files[0] !== now.file) replace(res.files[0], which);
-        toast(res.cached ? "Bestaand beeld hergebruikt" : "Afbeelding geselecteerd");
-      } else {
-        choose(which);
-        showGallery(res.files);
-      }
-    }
-    if (res.copy) {
-      remember();
-      Object.assign(doc.scenes[which], res.copy, {screen_mode: "fixed"});
-      idx = which;
-      dirty();
-      refresh();
-      toast("Tekst aangepast. Met Ongedaan maken ga je terug.");
+        selection.attach({file: res.files[0]}, res.uid);
+      } else showGallery(res.files, res.uid);
     }
   }
   function init() {
+    rendered.load("");
     root.classList.toggle("liveMontage", !!cfg.live_preview);
     $("#liveTools").hidden = !cfg.live_preview;
     doc = cfg.draft ? clone(cfg.draft) : null;
@@ -1079,9 +1046,13 @@ export default function mount({ parentElement, data, setTriggerValue }) {
       rememberProject(data.workspace.project_id);
     }
     const audioChanged = !data.delta && cfg.audio !== data.audio;
-    const finished = !switched && !data.delta && cfg.live_preview && !data.live_preview;
+    const liveChange = !switched && !data.delta && (!!cfg.live_preview !== !!data.live_preview ||
+      cfg.live_version !== data.live_version);
+    const updatedDraft = !switched && !data.delta && doc && !changed && !data.live_preview &&
+      cfg.revision !== data.revision && data.draft && !pending?.draft;
     cfg = data.delta ? { ...cfg, ...data } : data;
     if (switched) {
+      selection.reset();
       ownJob = null;
       $("#toast").hidden = true;
       close();
@@ -1089,18 +1060,21 @@ export default function mount({ parentElement, data, setTriggerValue }) {
     lastSnapshot = cfg.project || "none";
     const reply = cfg.reply || {},
       job = cfg.job || {};
-    if (switched || first || finished) {
+    if (switched || first || liveChange) {
       const position = time, resume = playing;
       rev = cfg.revision;
       init();
-      if (finished && doc) {
+      if (liveChange && doc) {
         seek(position);
         if (resume && time < duration()) play();
       }
     } else if (doc && !data.delta) {
       loadImages();
-      if (cfg.live_preview) {
+      if (cfg.live_preview || updatedDraft) {
+        if (updatedDraft && JSON.stringify(doc) !== JSON.stringify(cfg.draft)) remember();
         doc = clone(cfg.draft);
+        rev = cfg.revision;
+        idx = Math.min(idx, doc.scenes.length - 1);
         sizeCanvas();
         seek(time);
         updateScene();
@@ -1123,6 +1097,9 @@ export default function mount({ parentElement, data, setTriggerValue }) {
     if (pending && reply.id === pending.id) {
       const command = pending;
       pending = null;
+      if (doc && command.action === "open" && Number.isInteger(command.startFrame))
+        seek(command.startFrame / 30);
+      if (command.action === "fragment") selection.accepted(reply);
       if (reply.error && reads.includes(command.action)) {
         if (["post_covers", "job_log"].includes(command.action)) desk?.reply(reply, command);
         else toast(reply.error, true);
@@ -1178,7 +1155,8 @@ export default function mount({ parentElement, data, setTriggerValue }) {
     if (cfg.live_preview) liveStatus();
     const waiting = cfg.queue?.some((j) => j.state === "pending" || j.state === "running");
     clearTimeout(pollTimer);
-    if (!cfg.player_open && (waiting || job.running || desk?.watching())) poll();
+    if (!cfg.player_open && (waiting || job.running || desk?.watching()))
+      poll(cfg.live_preview || (doc && job.action === "fragment") ? 1000 : 2300);
     else if (!cfg.player_open && !cfg.project && cfg.workspace?.trash?.length) {
       // The server owns cleanup. Refresh an idle tab just after the next expiry.
       const expiry = Math.min(...cfg.workspace.trash.map((p) => Date.parse(p.expires_at)));
@@ -1206,7 +1184,14 @@ export default function mount({ parentElement, data, setTriggerValue }) {
         else if (job.result) result(job.result, request);
       }
     }
-    if (!data.delta) rendered.load(doc && !changed ? cfg.render_preview : "", doc?.scenes);
+    if (!data.delta || data.clips) {
+      if (doc) {
+        rendered.load(cfg.render_preview, cfg.draft.scenes, cfg.clips);
+        selection.bars();
+        selection.syncShots();
+        draw();
+      } else rendered.load("");
+    }
     flush();
   }
   root.addEventListener("input", (e) => {
@@ -1231,7 +1216,7 @@ export default function mount({ parentElement, data, setTriggerValue }) {
       dirty();
       return;
     }
-    if (!["title", "line", "visual", "layout", "motion", "focus_x", "focus_y", "caption", "hashtags"].includes(f)) return;
+    if (!["motion", "focus_x", "focus_y", "caption", "hashtags"].includes(f)) return;
     if (previous !== f + idx) {
       remember();
       previous = f + idx;
@@ -1241,15 +1226,6 @@ export default function mount({ parentElement, data, setTriggerValue }) {
       $(".credits").textContent = postText();
     } else {
       cur()[f] = f.startsWith("focus") ? Number(e.target.value) : e.target.value;
-      if (f === "title" || f === "line") {
-        cur().screen_mode = "fixed";
-        if (f === "title") {
-          $(".row.chosen b").textContent = labelOf(cur());
-          const clip = $("#strip .chosen");
-          clip.title = labelOf(cur());
-          clip.querySelector("span").textContent = pad(idx + 1) + "  " + labelOf(cur());
-        }
-      }
       draw();
       refreshPreviews();
     }
@@ -1271,13 +1247,6 @@ export default function mount({ parentElement, data, setTriggerValue }) {
       $("#storyTotal").textContent = tm(frames / 30, true);
       return;
     }
-    if (e.target.id === "shotType") {
-      remember();
-      cur().source = e.target.value === "custom" ? "custom" : item(cur())?.kind || "graphic";
-      dirty();
-      refresh();
-      return;
-    }
     if (e.target.id === "sceneSeconds") {
       const frames = Math.round(e.target.valueAsNumber * 30);
       if (Number.isSafeInteger(frames) && frames >= 1 && frames !== cur().frames) {
@@ -1290,7 +1259,9 @@ export default function mount({ parentElement, data, setTriggerValue }) {
     }
     if (e.target.id === "file" && e.target.files[0]) {
       const file = e.target.files[0];
-      const uid = cur().uid,
+      e.target.value = "";
+      close();
+      const uid = selection.uid(),
         reader = new FileReader();
       reader.onload = () => emit("upload", { uid, bytes: reader.result.split(",")[1] });
       reader.readAsDataURL(file);
@@ -1305,6 +1276,7 @@ export default function mount({ parentElement, data, setTriggerValue }) {
       return;
     }
     if (e.key === "Escape") {
+      if ($("#modalHelp:popover-open")) return;
       close();
       $(".stage").classList.remove("large");
     }
@@ -1350,15 +1322,10 @@ export default function mount({ parentElement, data, setTriggerValue }) {
       play();
       return;
     }
-    if (e.target.closest("#ruler,#wave")) {
-      pause();
-      const r = $(".trackbody").getBoundingClientRect();
-      seek(((e.clientX - r.left) * duration()) / r.width);
-      return;
-    }
     const b = e.target.closest("button[data-action]");
     if (!b || b.disabled) return;
     const a = b.dataset.action;
+    if (selection.action(a, b)) return;
     if (a === "home") {
       navigate("home");
       return;
@@ -1414,7 +1381,7 @@ export default function mount({ parentElement, data, setTriggerValue }) {
     }
     if (a === "mute") {
       muted = !muted;
-      if (audio) audio.muted = muted;
+      draw();
       b.innerHTML = icon(muted ? "mute" : "audio");
       return;
     }
@@ -1448,7 +1415,12 @@ export default function mount({ parentElement, data, setTriggerValue }) {
       refresh();
       return;
     }
-    if (a === "clearPhoto") return replace(null);
+    if (a === "clearPhoto") return setPhoto(null);
+    if (a === "editNarration") {
+      panel("speech");
+      $("#line" + idx)?.focus();
+      return;
+    }
     if (a === "addScene" || a === "duplicateScene") {
       pause();
       remember();
@@ -1463,13 +1435,13 @@ export default function mount({ parentElement, data, setTriggerValue }) {
       choose(idx);
       return;
     }
-    if (a === "gallery") {
+    if (a === "clipMedia") {
       showGallery();
       return;
     }
     if (a === "photo") {
       close();
-      replace(b.dataset.file);
+      selection.attach({file: b.dataset.file}, +b.dataset.uid);
       return;
     }
     if (a === "file") {
@@ -1499,12 +1471,6 @@ export default function mount({ parentElement, data, setTriggerValue }) {
       refresh();
       return;
     }
-    if (a === "adjust") {
-      zoomOpen = !zoomOpen;
-      inspector();
-      if (zoomOpen) $(".right").scrollTop = $(".right").scrollHeight;
-      return;
-    }
     if (a === "restore") {
       popup(
         "Origineel herstellen",
@@ -1529,7 +1495,7 @@ export default function mount({ parentElement, data, setTriggerValue }) {
         .catch(() => toast("Selecteer en kopieer de tekst handmatig.", true));
       return;
     }
-    if (["image", "text", "search"].includes(a)) {
+    if (["image", "search"].includes(a)) {
       promptBox(a);
       return;
     }
@@ -1548,7 +1514,7 @@ export default function mount({ parentElement, data, setTriggerValue }) {
         return;
       }
       emit(a.slice(3), {
-        uid: cur().uid, prompt, again: !!$("#again")?.checked,
+        uid: selection.uid(), prompt, again: !!$("#again")?.checked,
         ...(a === "do-search" && { media_kind: $("#mediaKind").value }),
       });
       close();

@@ -22,6 +22,7 @@ from instarocket.rendering.render import render
 from instarocket.rendering.video import FPS, validate_dimensions
 from instarocket.storage import digest, load, save, stamp
 
+from . import timeline
 from .blueprint import OPTIONS, music_settings, text
 
 BASE_FILES = (
@@ -244,13 +245,15 @@ class Studio:
 
     def store(self, draft, revision):
         validate(draft, self.library(), self.board["scenes"])
-        previous = self.draft()
-        if previous != draft:
-            if digest(previous) != revision:
-                raise ValueError(
-                    "Het concept is in een ander venster gewijzigd. Herlaad de pagina."
-                )
-            save(self.path, draft)
+        timeline.patches(self.base, draft)
+        with timeline.draft_lock:
+            previous = self.draft()
+            if previous != draft:
+                if digest(previous) != revision:
+                    raise ValueError(
+                        "Het concept is in een ander venster gewijzigd. Herlaad de pagina."
+                    )
+                save(self.path, draft)
         return digest(draft)
 
     def upload(self, uid, data):
@@ -306,15 +309,12 @@ class Studio:
         save(self.base / "final.json", {"version": version})
         return {"final": version}
 
-    def render_copy(self, draft, progress, *, base_version="draft", prompt=""):
+    def render_copy(self, draft, progress, *, base_version="draft", prompt="", render_id=None):
         library = self.library()
         validate(draft, library, self.board["scenes"])
         original = self.defaults()
         if draft == original:
             return {"version": "original", "cached": True, "tokens": 0}
-        # Publication-only edits reuse the already verified file, including bespoke work.
-        footage = {k: v for k, v in draft.items() if k not in ("caption", "hashtags")}
-        reuse = self.original if all(original.get(k) == v for k, v in footage.items()) else None
         for previous in self.versions():
             version = self.version(previous)
             if (
@@ -324,11 +324,10 @@ class Studio:
                 and (version / "publicatie.zip").is_file()
             ):
                 return {"version": previous, "cached": True, "tokens": 0}
-            if reuse is None and (version / "reel.mp4").is_file():
-                saved = load(version / "draft.json")
-                if all(saved.get(k) == v for k, v in footage.items()):
-                    reuse = version
-        version = stamp()
+        # Only a complete match may be reused for export. Previews can reuse individual scenes.
+        patches = timeline.patches(self.base, draft)
+        reuse = timeline.source(self, draft)
+        version = render_id or stamp()
         folder = self.base / "renders" / version
         (folder / "assets").mkdir(parents=True)
         project = self.project | music_settings(draft) | {
@@ -386,7 +385,11 @@ class Studio:
                 }
                 final = export(folder, {"scenes": scenes}, choices, selection, music_source=project.get("music_source"))
                 save(folder / "selection.json", final)
-            if reuse:
+            if reuse and patches:
+                for name in ("montage.json", "credits.txt"):
+                    if (reuse / name).is_file():
+                        shutil.copyfile(reuse / name, folder / name)
+            elif reuse:
                 progress("Bestaande montage hergebruiken")
                 for name in ("reel.mp4", "cover.jpg", "montage.json", "credits.txt"):
                     shutil.copyfile(reuse / name, folder / name)
@@ -400,8 +403,13 @@ class Studio:
             else:
                 progress("MP4 renderen met FFmpeg")
                 render(log, project, final, post_root=self.original)
+            if patches:
+                timeline.export_fragments(log, (reuse or folder) / "reel.mp4", patches, draft)
             progress("Publicatiepakket maken")
-            return complete_version(log, draft, prompt=prompt, base_version=base_version)
+            details = {}
+            if reuse and patches and not any(p["audio"] for p in patches):
+                details["audio_source"] = "original" if reuse == self.original else reuse.name
+            return complete_version(log, draft, prompt=prompt, base_version=base_version, **details)
         except Exception as exc:
             log.event("finished", success=False, message=str(exc))
             raise
@@ -475,17 +483,6 @@ class Studio:
                     result.update(media_kind=kind, sources=sources)
                     links.parent.mkdir(exist_ok=True)
                     save(links, result)
-            elif action == "text":
-                progress(f"Codex schrijft tekst voor scène {uid:02}")
-                with log.track(f"Scènetekst {uid:02}", ai=True, scenes=[uid], status="Tekst schrijven"):
-                    text = codex.ask(
-                        log,
-                        "Rewrite the on-screen text for one video scene in the requested language "
-                        "or keep the original language. Return JSON only. "
-                        "Follow the user’s instructions.\n" + prompt,
-                        codex.obj(title=codex.TEXT, line=codex.TEXT),
-                    )
-                    result["copy"] = text
             else:
                 raise ValueError("Onbekende taak.")
             log.event("finished", success=True)

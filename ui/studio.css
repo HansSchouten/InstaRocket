@@ -264,7 +264,6 @@ nav,
   font-size: 14px;
   color: #e5e5ea;
   padding: 0 6px;
-  max-width: 180px;
   min-width: 0;
 }
 #projects span {
@@ -324,16 +323,6 @@ nav {
 }
 #livePhase.failed {
   color: #ff9696;
-}
-#ir .liveCopy {
-  margin-bottom: 22px;
-}
-#ir .liveCopy p {
-  color: #d3d4de;
-  line-height: 1.55;
-  margin: 6px 0 0;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
 }
 #ir.liveMontage :is(#rows, #strip) button {
   cursor: pointer;
@@ -608,11 +597,6 @@ aside {
 #ir .subhead .flat:hover {
   color: var(--peach);
 }
-.pics {
-  display: grid;
-  grid-template-columns: repeat(4, 1fr);
-  gap: 8px;
-}
 #ir .photo {
   padding: 0;
   overflow: hidden;
@@ -638,49 +622,12 @@ aside {
 #ir button.photo:hover {
   border-color: #ffffffad;
 }
-#ir .photo.chosen {
-  box-shadow: 0 0 0 1px var(--accent);
-  border-color: var(--accent);
-}
 .photo img,
 .card img {
   width: 100%;
   height: 100%;
   object-fit: cover;
   display: block;
-}
-.photo .tick {
-  position: absolute;
-  bottom: 5px;
-  right: 5px;
-  color: #1c1310;
-  background: var(--accent);
-  border-radius: 50%;
-  width: 17px;
-  height: 17px;
-  display: grid;
-  place-items: center;
-}
-#ir .tick svg {
-  width: 12px;
-  height: 12px;
-  stroke-width: 3;
-}
-#ir .actions {
-  display: flex;
-  gap: 7px;
-  margin: 11px 0 18px;
-  font-size: 13px;
-}
-#ir .actions button {
-  height: 37px;
-  min-height: 35px;
-  padding: 0 8px;
-  flex: 1;
-  gap: 6px;
-}
-#ir .actions button:last-child {
-  flex: 0 0 38px;
 }
 #ir .aiBtn {
   background: #302737;
@@ -689,20 +636,6 @@ aside {
 }
 #ir .aiBtn:hover {
   background: #483352;
-}
-#ir .rule {
-  height: 1px;
-  background: var(--line);
-  margin: 15px 0;
-}
-#ir button.disclosure {
-  width: 100%;
-  padding: 0;
-  justify-content: space-between;
-  text-align: left;
-  font-size: 14px;
-  font-weight: 550;
-  min-height: 32px;
 }
 #ir .right .flex {
   gap: 8px;
@@ -1108,12 +1041,6 @@ summary {
   #ir .photo {
     max-height: 67px;
   }
-  #ir .actions {
-    margin: 9px 0 12px;
-  }
-  #ir .rule {
-    margin: 11px 0;
-  }
   #rows {
     gap: 3px;
   }
@@ -1134,9 +1061,6 @@ summary {
   }
   .brand b {
     font-size: 17px;
-  }
-  #ir #projects {
-    max-width: 110px;
   }
   .tools button {
     font-size: 12px;

@@ -43,7 +43,6 @@
 #ir #musicControl button { min-height: 42px; }
 #ir .mediaRef { display:flex; align-items:center; gap: 8px; margin-block: 8px; }
 #ir .mediaRef span { flex: 1; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-#ir #sceneSeconds { width: 64px; padding: 6px; text-align: center; }
 #ir #storyboard .storyPane > * { flex-shrink: 0; }
 #ir #storyboard .field { margin-bottom: 0; min-width: 0; }
 #ir #storyboard .storyMeta { align-items: center; }
@@ -59,6 +58,13 @@
   padding: 0 2.3vw;
 }
 @media (width > 730px) {
+  #ir:not(.atHome) header {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) max-content minmax(max-content, 1fr);
+  }
+  #ir:not(.atHome) header .tools {
+    justify-self: end;
+  }
   #ir.atHome header {
     display: grid;
     grid-template-columns: minmax(0, 1fr) max-content minmax(0, 1fr);
@@ -207,19 +213,21 @@
 #ir #home h1 button {
   color: var(--faint);
 }
-#ir #home h1 .pageInfo {
+#ir :is(#home h1, #modal h2) .pageInfo {
+  color: var(--faint);
   width: 28px;
   min-height: 28px;
   padding: 0;
   border-radius: 50%;
   anchor-name: --page-info;
 }
-#ir #home h1 .pageInfo:is(:hover, :focus-visible),
+#ir :is(#home h1, #modal h2) .pageInfo:is(:hover, :focus-visible),
+#ir #modal:has(#modalHelp:popover-open) .pageInfo,
 #ir #home:has(#pageHelp:popover-open) .pageInfo {
   color: var(--peach);
   background: #ff765c14;
 }
-#ir #pageHelp {
+#ir :is(#pageHelp, #modalHelp) {
   width: min(292px, 100vw - 24px);
   padding: 12px 15px;
   border: 1px solid #41424b;
@@ -229,13 +237,15 @@
   color: var(--ink);
 }
 @supports (top: anchor(bottom)) {
-  #ir #pageHelp {
+  #ir :is(#pageHelp, #modalHelp) {
     position-anchor: --page-info;
     inset: auto;
     margin: 0;
     top: calc(anchor(bottom) + 7px);
     left: clamp(12px, anchor(center) - 146px, 100vw - 304px);
   }
+  #ir #modal h2 .pageInfo { anchor-name: --modal-info; }
+  #ir #modalHelp { position-anchor: --modal-info; }
 }
 .filters,
 .postFilters {
@@ -315,6 +325,9 @@
 }
 .postcard {
   transition: border-color 0.15s;
+}
+.postcard[data-post] {
+  container-type: inline-size;
 }
 .postcard:hover {
   border-color: #51515f;
@@ -543,6 +556,22 @@
 }
 #ir .actionsLine .flat {
   padding: 0 7px;
+}
+#ir .actionsLine .openMontage {
+  min-height: 34px;
+  padding: 0 12px;
+  font-size: 13px;
+}
+#ir .actionsLine .cardVersions { gap: 5px; }
+#ir .actionsLine:has(.jobProgress) .cardVersions span { display: none; }
+@container (max-width: 364px) {
+  #ir .actionsLine .cardVersions span { display: none; }
+  #ir .actionsLine .flat { padding: 0 5px; }
+}
+@container (max-width: 294px) {
+  #ir .actionsLine { gap: 4px; }
+  #ir .actionsLine .flat { padding: 0 3px; }
+  #ir .actionsLine .openMontage { padding: 0 8px; gap: 5px; }
 }
 .typeArt {
   height: 138px;
@@ -829,8 +858,9 @@
     min-height: 32px;
     padding: 0 6px;
   }
-  #ir #projects {
-    max-width: 74px;
+  #ir:not(.atHome) .brand {
+    flex: 1 1 0;
+    min-width: 0;
   }
   #ir .cardline {
     flex-wrap: wrap;
@@ -1433,28 +1463,12 @@
 }
 
 /* Prompt edits and render history */
-#ir .versionLinks,
 #ir .variantTools,
 #ir .versionTop {
   display: flex;
   align-items: center;
   gap: 6px;
   flex-wrap: wrap;
-}
-#ir .versionLinks {
-  margin: 13px 0 1px;
-  justify-content: space-between;
-}
-#ir .quickChange {
-  color: #c3b9ff;
-  background: #a596ff12;
-  border-color: #a596ff38;
-  min-height: 32px;
-  font-size: 13px;
-  padding: 0 10px;
-}
-#ir .quickChange:hover {
-  background: #a596ff25;
 }
 #ir .finalTag {
   position: absolute;

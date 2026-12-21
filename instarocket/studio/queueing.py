@@ -11,6 +11,9 @@ from instarocket.projects import project, projects
 from . import job_log
 
 _FIELDS = """id, action, project, title, state, message, error, created, started, finished,
+             json_extract(command,'$.preview_id') AS preview_id,
+             coalesce(json_extract(command,'$.start'), json_extract(result,'$.start')) AS start_frame,
+             coalesce(json_extract(command,'$.end'), json_extract(result,'$.end')) AS end_frame,
              CASE WHEN action='revoice' THEN json_extract(command,'$.voice') END AS voice,
              CASE WHEN action='revoice' THEN json_extract(result,'$.version') END AS result_version"""
 _ACTIVE = "state IN ('pending', 'running')"

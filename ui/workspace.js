@@ -109,17 +109,17 @@ function createWorkspace({
     plan: "Storyboard",
     produce: "Volledige post",
     revise: "Wijziging met prompt",
+    fragment: "Fragment aanpassen",
     revoice: "Stemvariant",
     build: "Productie",
     render: "Montage renderen",
     image: "AI-beeld",
-    text: "Scènetekst",
     script: "Spreektekst",
     search: "Media zoeken",
   };
   const states = { running: "Bezig", pending: "In wachtrij", succeeded: "Geslaagd", failed: "Mislukt" };
   const live = (job) => ["running", "pending"].includes(job.state);
-  const producing = (job) => job?.action === "produce" || job?.action === "build";
+  const producing = (job) => ["produce", "build", "fragment", "render", "revise"].includes(job?.action);
   const canPreview = (post, job) =>
     post?.stage === "plan" && producing(job) && (live(job) || job.state === "failed");
   const previewLabel = (job) => live(job) ? "Montage volgen" : "Montage bekijken";
@@ -183,10 +183,11 @@ function createWorkspace({
   const jobCaption = (j) => `${space().projects[j.project_id]} · ${jobNames[j.action] || j.action}` +
     (j.action === "revoice" ? " · " + picker.label(j.voice, true) : "");
   const logKey = (j) => j.project_id + "|" + j.id;
-  function openJobResult({ id, action, project, result_version }) {
+  function openJobResult({ id, action, project, result_version, start_frame }) {
     if (action === "design" || action === "redesign") return submit("open_design", { design_id: id });
     const post = postById(project);
     if (!post) return toast("Deze post is niet meer beschikbaar.", true);
+    if (action === "fragment") return open(project, start_frame);
     if (action === "plan" || post.stage === "plan") return requestPost(project, showPlan);
     if (post.stage === "ready") return emit("video", { project, version: result_version || post.version }, false);
     requestPost(project, idea);
@@ -298,6 +299,8 @@ function createWorkspace({
           : p?.stage === "plan"
             ? button("openStoryboard", p.id, icon("film"), "flat", "Storyboard bekijken")
               + (canPreview(p, j) ? button("previewPlan", p.id, icon("cut"), "flat", previewLabel(j)) : "")
+          : p?.stage === "ready" && live(j) && producing(j)
+            ? button("previewPlan", p.id, icon("cut"), "flat", "Montage volgen")
           : p?.stage === "ready" && j.action === "revoice"
             ? button("allVersions", p.id, icon("history"), "flat", "Versies bekijken")
           : p && !task(j.project)
@@ -442,9 +445,9 @@ function createWorkspace({
       "Wijzigen met prompt",
       `<p class="description">${esc(p.title)}</p>` +
         select("revisionBase", "Begin met", sourceOptions(p, inEditor), base || (inEditor ? "draft" : p.version)) +
-        `<div class="field"><label for="feedback">Wat wil je veranderen?</label><textarea rows="7" id="feedback" placeholder="Zet de titel van scène 3 bovenaan. Zoom iets verder naar links en maak de laatste zin van de caption persoonlijker. Laat de rest gelijk."></textarea></div>
-      <p class="description">Codex past de gekozen versie aan en zet een nieuwe render in de wachtrij. De andere versies, je montage en je definitieve keuze blijven behouden.</p>`,
+        `<div class="field"><label for="feedback">Wat wil je veranderen?</label><textarea rows="7" id="feedback" placeholder="Zet de titel van scène 3 bovenaan. Zoom iets verder naar links en maak de laatste zin van de caption persoonlijker. Laat de rest gelijk."></textarea></div>`,
       button("submitRevision", p.id, icon("ai") + "Variant renderen", "primary"),
+      "Codex past de gekozen versie aan en zet een nieuwe render in de wachtrij. De andere versies, je montage en je definitieve keuze blijven behouden.",
     );
     $("#feedback").focus();
   }
@@ -491,7 +494,8 @@ function createWorkspace({
     const production = producing(job);
     const preview = canPreview(p, job || latest);
     const actionLabel = preview ? previewLabel(job || latest) : "Storyboard bekijken";
-    const previewAction = !preview ? "" : job
+    const previewAction = ready && production ? button("previewPlan", key, icon("cut"), "flat", "Montage volgen")
+      : !preview ? "" : job
       ? button("openStoryboard", key, icon("film"), "flat", "Storyboard bekijken")
       : button("jobLog", logKey(latest), icon("log"), "flat", "Logboek openen");
     const art =
@@ -531,14 +535,15 @@ function createWorkspace({
       <div class="cardline">${button("enter", key, esc(p.title), "postTitle")}${chip(p)}</div>
       <div class="fine">${esc(groupLabel(p.post_type_id))}${p.blueprint_name && p.blueprint_name !== groupById(p.post_type_id)?.name ? " · " + esc(p.blueprint_name) : ""} · ${info(p)}</div>
       ${date ? `<p class="schedule">${icon("calendar")} ${esc(date)}</p>` : ""}
-      ${ready ? `<div class="versionLinks">${button("revisePost", key, icon("ai") + "Wijzig met prompt", "quickChange")}${button("allVersions", key, icon("history") + "Versies · " + versionOptions(p).length, "flat")}</div>` : ""}
       <div class="cardline actionsLine">${job
         ? button(production ? "jobLog" : "jobs", production ? logKey(job) : key, job.state === "running"
           ? icon("play") + `<span class="jobProgress">${esc(job.message || "Bezig")}</span>`
           : icon("clock") + "In wachtrij", "link", production ? "Logboek openen" : "Voortgang bekijken")
         : button("enter", key, icon(ready ? "cut" : planned ? "film" : "pen") +
-          (ready ? "Montage" : planned ? "Hervatten" : "Idee bewerken"), "link")}
-      <div>${previewAction}${button("variant", key, icon("copy"), "flat", "Variant maken")}${ready ? button("captureFrom", key, icon("layers"), "flat", "Blueprint maken") : ""}${more(key)}</div></div></div></article>`;
+          (ready ? "Montage" : planned ? "Hervatten" : "Idee bewerken"), ready ? "primary openMontage" : "link")}
+      <div>${previewAction}
+        ${ready ? button("allVersions", key, icon("history") + "<span>Versies · </span>" + versionOptions(p).length, "flat cardVersions", "Versies bekijken") : ""}
+        ${button("variant", key, icon("copy"), "flat", "Variant maken")}${ready ? button("captureFrom", key, icon("layers"), "flat", "Blueprint maken") : ""}${more(key)}</div></div></div></article>`;
   }
   function blueprintCard(t) {
     const bars = t.scenes
@@ -685,7 +690,7 @@ function createWorkspace({
     } else {
       const post = postById(cfg.project);
       $("#projects").innerHTML = icon("left") + "<span>" + esc(post?.title || cfg.title) + "</span>";
-      $("#projects").title = "Terug naar posts";
+      $("#projects").title = post?.title || cfg.title || "Terug naar posts";
       $("#projects").setAttribute("aria-label", "Terug naar posts");
     }
   }
@@ -1130,7 +1135,8 @@ function createWorkspace({
         if (job.project_id === space().project_id) openJobResult(job);
         else emit("switch_project", {
           target_project: job.project_id,
-          queueResult: { id: job.id, action: job.action, project: job.project, result_version: job.result_version },
+          queueResult: { id: job.id, action: job.action, project: job.project, result_version: job.result_version,
+                         start_frame: job.start_frame },
         }, false);
         break;
       }
@@ -1244,7 +1250,7 @@ function createWorkspace({
         openVersions(key || cfg.project);
         break;
       case "revisePost":
-        revisePost(postById(key || cfg.project));
+        revisePost(postById(cfg.project));
         break;
       case "voiceVariants":
       case "fromVersion":
@@ -1335,9 +1341,6 @@ function createWorkspace({
         queuedCapture = selectedGroup() || postById(key).post_type_id || "";
         close();
         open(key);
-        break;
-      case "capture":
-        capture();
         break;
       case "editBlueprint":
         capture(blueprintById(key));
